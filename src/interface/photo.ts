@@ -149,7 +149,7 @@ export class PanneauPhoto {
     q('[data-p=dir]').textContent = `${POINTS[Math.round(p.directionDeg / 45) % 8]} (${Math.round(p.directionDeg)}°)`;
     q('[data-p=haut]').textContent = p.hauteurDeg > 75 ? `${Math.round(p.hauteurDeg)}°, au-dessus` : `${Math.round(p.hauteurDeg)}°`;
     q('[data-p=dist]').textContent = `${nb.format(p.distanceM / 1000)} km`;
-    q('[data-p=marge]').textContent = `± ${p.margeS < 60 ? `${p.margeS} s` : `${Math.round(p.margeS / 60)} min`}${p.enVirage ? ' (il tourne)' : ''}`;
+    q('[data-p=marge]').textContent = p.margeS > 90 ? `trop tôt${p.enVirage ? ', il tourne' : ''}` : `± ${p.margeS} s${p.enVirage ? ', il tourne' : ''}`;
     const liste = q('.suite');
     const cles = suite.slice(0, 4);
     while (liste.children.length < cles.length) {

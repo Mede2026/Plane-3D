@@ -12,8 +12,8 @@ import { Trainees } from './trainees';
 
 const MODELES_MAX = MOBILE ? 10 : 28;
 /** Entre 3D et icône, deux distances différentes évitent les clignotements. */
-const PRES = MOBILE ? 14_000 : 24_000;
-const LOIN = PRES * 1.25;
+const PRES = 3_000;
+const LOIN = 4_000;
 const TAILLE_MIN = 38;
 const TAILLE_ICONE = MOBILE ? 36 : 40;
 const URL_ICONE = 'models/icone.glb';
@@ -235,7 +235,7 @@ export class CoucheAvions {
         n++;
         v.modele ??= this.prendreModele();
       } else if (v.modele && v.melange === 0) this.rendreModele(v);
-      v.en3d = veut && v.modele !== null;
+      v.en3d = veut && v.modele !== null && v.modele.ready;
     }
 
     const boites: [number, number][] = [];

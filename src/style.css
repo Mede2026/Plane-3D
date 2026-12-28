@@ -169,13 +169,13 @@ h1 span { color: var(--or); margin-left: 2px; }
   .bandeau-demo { top: calc(var(--marge) + 82px + env(safe-area-inset-top)); left: calc(var(--marge) + env(safe-area-inset-left)); transform: none; padding: 6px 11px; font-size: 12px; }
   .fiche {
     top: auto; left: var(--marge); right: var(--marge); width: auto; border-radius: 18px;
-    bottom: calc(66px + env(safe-area-inset-bottom)); max-height: 46dvh;
+    bottom: calc(82px + env(safe-area-inset-bottom)); max-height: 46dvh;
   }
   #fiche .mesures { grid-template-columns: repeat(4, auto); gap: 8px 10px; }
   #fiche .mesures dt { font-size: 10px; }
   #fiche .mesures dd { font-size: 12.5px; }
   .echelle { width: 58px; height: 34dvh; right: calc(8px + env(safe-area-inset-right)); top: 42%; }
-  .outils { left: var(--marge); right: var(--marge); bottom: calc(68px + env(safe-area-inset-bottom)); justify-content: flex-end; }
+  .outils { left: var(--marge); right: var(--marge); bottom: calc(84px + env(safe-area-inset-bottom)); justify-content: flex-end; }
   #btn-photo { margin-right: auto; }
   .fiche-ouverte .outils { bottom: auto; top: calc(var(--marge) + env(safe-area-inset-top)); left: auto; flex-direction: column; }
   .fiche-ouverte .outils #btn-photo, .fiche-ouverte .outils #btn-demo, .fiche-ouverte .echelle { display: none; }
