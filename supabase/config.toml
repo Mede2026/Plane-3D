@@ -1,0 +1,5 @@
+project_id = "plane-3d"
+
+# Fonction publique : elle vérifie elle-même l'origine et les paramètres.
+[functions.avions]
+verify_jwt = false

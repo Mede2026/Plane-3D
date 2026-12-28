@@ -1,0 +1,33 @@
+import { type Outils, repondre } from './logique.ts';
+
+const URL_BASE = Deno.env.get('SUPABASE_URL')!;
+const CLE: string = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}').default ?? '';
+
+async function rpc(nom: string, params: Record<string, unknown>): Promise<Response> {
+  const rep = await fetch(`${URL_BASE}/rest/v1/rpc/${nom}`, {
+    method: 'POST',
+    headers: { apikey: CLE, 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!rep.ok) throw new Error(`${nom} : ${rep.status}`);
+  return rep;
+}
+
+const outils: Outils = {
+  reserver: async (p_cle, p_age_max_ms) => (await (await rpc('reserver_avions', { p_cle, p_age_max_ms })).json())[0],
+  enregistrer: async (p_cle, p_corps) => void (await rpc('enregistrer_avions', { p_cle, p_corps })),
+  bloquer: async (p_ms) => void (await rpc('bloquer_avions', { p_ms })),
+  appeler: (url) => fetch(url, { signal: AbortSignal.timeout(6000) }),
+  dormir: (ms) => new Promise((r) => setTimeout(r, ms)),
+  origines: (Deno.env.get('ORIGINES_PERMISES') ?? 'http://localhost:5173').split(',').map((s) => s.trim()),
+};
+
+Deno.serve(async (req) => {
+  try {
+    return await repondre(req, outils);
+  } catch (e) {
+    console.error(e);
+    return new Response('{"erreur":"Erreur interne"}', { status: 500 });
+  }
+});

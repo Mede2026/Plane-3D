@@ -1,0 +1,26 @@
+{
+  "name": "plane-3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "modele": "node scripts/creer-modele-temporaire.mjs"
+  },
+  "dependencies": {
+    "@fontsource/b612": "^6.0.0",
+    "@fontsource/b612-mono": "^6.0.0",
+    "cesium": "^1.148.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "egm96-universal": "^1.2.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

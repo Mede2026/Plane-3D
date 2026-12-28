@@ -1,0 +1,258 @@
+// Le coeur de la fluidité : transforme des points reçus aux 2 secondes en mouvement continu.
+import type { Releve } from '../donnees/types';
+import { RAD, borner, adoucir, ecart, melanger, melangerAngles, normaliser } from './angles';
+
+const G = 9.81;
+const M_PAR_DEG = 111_195;
+/** Durée de prolongation (ms) sans nouvelle donnée, puis l'avion disparaît. */
+const PROLONGE_VOL = 10_000;
+const PROLONGE_ROULAGE = 20_000;
+const PROLONGE_ARRET = 60_000;
+/** Avant le premier point, on recule un peu pour afficher l'avion dès son arrivée. */
+const RECUL = 7_000;
+const TROU_MAX = 25_000;
+const CONSERVE = 60_000;
+const TAU_CORRECTION = 1_500;
+
+interface Point {
+  t: number;
+  lat: number;
+  lon: number;
+  /** Mètres au-dessus du niveau de la mer, `null` au sol. */
+  alt: number | null;
+  sol: boolean;
+  v: number;
+  route: number;
+  cap: number;
+  vz: number;
+  roulis: number | null;
+  releve: Releve;
+}
+
+export interface Etat {
+  lat: number;
+  lon: number;
+  /** Mètres au-dessus de la mer. Sans valeur utile quand `sol` = 1. */
+  alt: number;
+  /** 0 = en vol, 1 = au sol, entre les deux = transition. */
+  sol: number;
+  route: number;
+  cap: number;
+  vitesse: number;
+  tangage: number;
+  roulis: number;
+  visible: boolean;
+  releve: Releve;
+}
+
+export type Resultat = 'ajoute' | 'ignore' | 'rupture';
+
+const mLon = (lat: number) => M_PAR_DEG * Math.cos(lat * RAD);
+
+export function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  return Math.hypot((lat2 - lat1) * M_PAR_DEG, ecart(lon1, lon2) * mLon((lat1 + lat2) / 2));
+}
+
+const vx = (p: Point) => p.v * Math.sin(p.route * RAD);
+const vy = (p: Point) => p.v * Math.cos(p.route * RAD);
+
+/** Courbe de Hermite : passe par les deux points en respectant la vitesse à chacun. */
+function hermite(p0: number, m0: number, p1: number, m1: number, k: number): number {
+  const k2 = k * k;
+  const k3 = k2 * k;
+  return (2 * k3 - 3 * k2 + 1) * p0 + (k3 - 2 * k2 + k) * m0 + (3 * k2 - 2 * k3) * p1 + (k3 - k2) * m1;
+}
+
+export class Trajectoire {
+  private points: Point[] = [];
+  private suspect: Releve | null = null;
+  /** Écart entre l'ancienne et la nouvelle courbe, absorbé petit à petit. */
+  private corr = { x: 0, y: 0, z: 0, t: 0 };
+
+  get dernier(): Releve | null {
+    return this.points.at(-1)?.releve ?? null;
+  }
+
+  /**
+   * Ajoute un point. `alt` est l'altitude au-dessus de la mer, `tRendu` l'instant affiché.
+   * « rupture » : le point n'est pas raccordable, il faut une nouvelle trajectoire.
+   */
+  ajouter(r: Releve, alt: number | null, tRendu: number): Resultat {
+    const p = this.points.at(-1);
+    if (p && r.instantMs - p.t < 50) return 'ignore';
+    const n: Point = {
+      t: r.instantMs,
+      lat: r.lat,
+      lon: r.lon,
+      alt: r.auSol ? null : (alt ?? p?.alt ?? null),
+      sol: r.auSol,
+      v: r.vitesseMs ?? p?.v ?? 0,
+      route: r.route ?? r.capVrai ?? p?.route ?? 0,
+      cap: r.capVrai ?? r.route ?? p?.cap ?? 0,
+      vz: r.auSol ? 0 : (r.monteeMs ?? 0),
+      roulis: r.auSol ? 0 : r.roulis,
+      releve: r,
+    };
+    if (!p) {
+      this.points.push(n);
+      return 'ajoute';
+    }
+
+    const dt = (n.t - p.t) / 1000;
+    const d = distanceM(p.lat, p.lon, n.lat, n.lon);
+    const vMax = Math.max(150, 1.6 * Math.max(p.v, n.v));
+    if (d > 1000 && d / dt > vMax) {
+      // Trop loin pour être vrai. On attend qu'un deuxième point le confirme.
+      const s = this.suspect;
+      const confirme = s && r.instantMs - s.instantMs < 10_000 &&
+        distanceM(s.lat, s.lon, r.lat, r.lon) / ((r.instantMs - s.instantMs) / 1000) < vMax;
+      if (confirme) return 'rupture';
+      this.suspect = r;
+      return 'ignore';
+    }
+    this.suspect = null;
+    if (n.t - p.t > TROU_MAX && d > 300) return 'rupture';
+
+    if (!n.sol && !p.sol && dt < 10) this.lisser(p, n, dt);
+
+    const avant = this.etat(tRendu);
+    this.points.push(n);
+    while (this.points.length > 2 && this.points[1].t < tRendu - CONSERVE) this.points.shift();
+    const apres = avant && this.brut(tRendu);
+    if (avant && apres) {
+      this.corr = {
+        x: ecart(apres.lon, avant.lon) * mLon(apres.lat),
+        y: (avant.lat - apres.lat) * M_PAR_DEG,
+        z: avant.sol < 1 && apres.sol < 1 ? avant.alt - apres.alt : 0,
+        t: tRendu,
+      };
+    }
+    return 'ajoute';
+  }
+
+  /** Mélange la mesure et la prévision : enlève le petit tremblement des données. */
+  private lisser(p: Point, n: Point, dt: number): void {
+    const dx = ((vx(p) + vx(n)) / 2) * dt;
+    const dy = ((vy(p) + vy(n)) / 2) * dt;
+    const ex = (n.lon - p.lon) * mLon(n.lat) - dx;
+    const ey = (n.lat - p.lat) * M_PAR_DEG - dy;
+    if (n.v > 40 && Math.hypot(ex, ey) < 200) {
+      const garde = 0.4;
+      n.lon -= (ex * garde) / mLon(n.lat);
+      n.lat -= (ey * garde) / M_PAR_DEG;
+    }
+    if (n.alt !== null && p.alt !== null) {
+      const ez = n.alt - (p.alt + ((p.vz + n.vz) / 2) * dt);
+      if (Math.abs(ez) < 60) n.alt -= ez * 0.65;
+    }
+  }
+
+  /** État à afficher à l'instant `t`, corrections comprises. */
+  etat(t: number): Etat | null {
+    const e = this.brut(t);
+    if (!e) return null;
+    const k = Math.exp(-Math.max(0, t - this.corr.t) / TAU_CORRECTION);
+    if (k > 0.001) {
+      e.lat += (this.corr.y * k) / M_PAR_DEG;
+      e.lon += (this.corr.x * k) / mLon(e.lat);
+      e.alt += this.corr.z * k;
+    }
+    return e;
+  }
+
+  private brut(t: number): Etat | null {
+    const pts = this.points;
+    if (!pts.length) return null;
+    const premier = pts[0];
+    const fin = pts[pts.length - 1];
+    if (t <= premier.t) return this.prolonger(premier, 0, t);
+    if (t >= fin.t) return this.prolonger(fin, pts.length - 1, t);
+    let i = pts.length - 2;
+    while (pts[i].t > t) i--;
+    return this.entre(i, t);
+  }
+
+  /** Vitesse de virage (degrés/s) autour du point `i`. */
+  private virage(i: number): number {
+    const a = this.points[Math.max(0, i - 1)];
+    const b = this.points[Math.min(this.points.length - 1, i + 1)];
+    const dt = (b.t - a.t) / 1000;
+    if (dt <= 0 || dt > 30) return 0;
+    return borner(ecart(a.route, b.route) / dt, -6, 6);
+  }
+
+  private roulisDe(i: number): number {
+    const p = this.points[i];
+    if (p.sol) return 0;
+    if (p.roulis !== null) return p.roulis;
+    const w = this.virage(i);
+    if (Math.abs(w) < 0.08) return 0;
+    return borner(Math.atan((w * RAD * p.v) / G) / RAD, -35, 35);
+  }
+
+  /** Nez levé : pente de la trajectoire + angle d'attaque (plus grand à basse vitesse). */
+  private tangageDe(p: Point): number {
+    if (p.sol || p.v < 20) return 0;
+    const pente = Math.atan2(p.vz, p.v) / RAD;
+    const attaque = melanger(6, 2, borner((p.v - 65) / 135, 0, 1));
+    return borner(pente + attaque, -15, 20);
+  }
+
+  private entre(i: number, t: number): Etat {
+    const a = this.points[i];
+    const b = this.points[i + 1];
+    const s = (b.t - a.t) / 1000;
+    const k = (t - a.t) / (b.t - a.t);
+    const ml = mLon((a.lat + b.lat) / 2);
+    const x1 = ecart(a.lon, b.lon) * ml;
+    const y1 = (b.lat - a.lat) * M_PAR_DEG;
+
+    // Si la vitesse annoncée contredit la distance parcourue, une ligne droite est plus sûre.
+    const corde = Math.hypot(x1, y1);
+    const prevu = ((a.v + b.v) / 2) * s;
+    const fiable = prevu > 1 && corde / prevu > 0.6 && corde / prevu < 1.6 && Math.abs(ecart(a.route, b.route)) < 120;
+    const x = fiable ? hermite(0, vx(a) * s, x1, vx(b) * s, k) : x1 * k;
+    const y = fiable ? hermite(0, vy(a) * s, y1, vy(b) * s, k) : y1 * k;
+
+    let alt = a.alt ?? b.alt ?? 0;
+    if (a.alt !== null && b.alt !== null) {
+      const dz = b.alt - a.alt;
+      const coherent = Math.abs(((a.vz + b.vz) / 2) * s - dz) < 60;
+      alt = coherent ? hermite(a.alt, a.vz * s, b.alt, b.vz * s, k) : melanger(a.alt, b.alt, k);
+    }
+    return {
+      lat: a.lat + y / M_PAR_DEG,
+      lon: a.lon + x / ml,
+      alt,
+      sol: a.sol === b.sol ? Number(a.sol) : a.sol ? 1 - adoucir(k) : adoucir(k),
+      route: melangerAngles(a.route, b.route, k),
+      cap: melangerAngles(a.cap, b.cap, k),
+      vitesse: melanger(a.v, b.v, k),
+      tangage: melanger(this.tangageDe(a), this.tangageDe(b), k),
+      roulis: melanger(this.roulisDe(i), this.roulisDe(i + 1), k),
+      visible: true,
+      releve: k < 0.5 ? a.releve : b.releve,
+    };
+  }
+
+  /** Avant le premier point ou après le dernier : ligne droite selon la vitesse et le cap. */
+  private prolonger(p: Point, i: number, t: number): Etat {
+    const ms = t - p.t;
+    const limite = !p.sol ? PROLONGE_VOL : p.v < 2 ? PROLONGE_ARRET : PROLONGE_ROULAGE;
+    // Au sol, un avion qui ne donne plus de nouvelles ralentit plutôt que de traverser le terminal.
+    const s = p.sol && ms > 0 ? 3 * (1 - Math.exp(-ms / 3000)) : borner(ms, -RECUL, limite * 1.5) / 1000;
+    return {
+      lat: p.lat + (vy(p) * s) / M_PAR_DEG,
+      lon: p.lon + (vx(p) * s) / mLon(p.lat),
+      alt: (p.alt ?? 0) + p.vz * borner(s, -RECUL / 1000, 5),
+      sol: Number(p.sol),
+      route: normaliser(p.route),
+      cap: normaliser(p.cap),
+      vitesse: p.v,
+      tangage: this.tangageDe(p),
+      roulis: this.roulisDe(i) * Math.exp(-Math.abs(ms) / 2000),
+      visible: ms > -RECUL && ms < limite,
+      releve: p.releve,
+    };
+  }
+}

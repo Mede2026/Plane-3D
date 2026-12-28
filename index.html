@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#07121c" />
+    <meta name="description" content="Les avions autour de Montréal, en direct et en 3D." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Plane-3D · Avions en direct</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307121c'/%3E%3Cpath transform='rotate(45 32 32) translate(6.4 6.4) scale(.8)' fill='%23ffc454' d='M32 5c2.300 0 3.700 4 3.700 9v9.500L57 37.500v4.300l-21.300-6V49l6.300 4.800v3.400L32 54.600l-10 2.600v-3.400L28.300 49V35.800L7 41.800v-4.300l21.300-14V14c0-5 1.400-9 3.700-9z'/%3E%3C/svg%3E" />
+    <script>
+      window.CESIUM_BASE_URL = '%BASE_URL%cesium/';
+    </script>
+  </head>
+  <body>
+    <div id="carte" aria-label="Carte 3D des avions"></div>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header class="haut">
+      <div class="verre entete">
+        <h1>Plane<span>3D</span></h1>
+        <p id="statut" class="statut" role="status"><i></i><span>Connexion…</span></p>
+      </div>
+      <div class="verre recherche">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.500" cy="8.500" r="5.500" /><path d="m13 13 4.500 4.500" /></svg>
+        <input id="recherche" type="search" placeholder="Chercher un indicatif" aria-label="Chercher un avion par indicatif" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
+        <ul id="resultats" hidden></ul>
+      </div>
+    </header>
+
+    <p id="demo" class="bandeau-demo" hidden><strong>DÉMO</strong> Ces avions sont inventés.</p>
+
+    <section id="avis" class="verre avis" hidden>
+      <h2></h2>
+      <p></p>
+      <button type="button" class="bouton plein">Voir la démo</button>
+    </section>
+
+    <article id="fiche" class="verre fiche" aria-label="Fiche de l’avion" hidden></article>
+
+    <div class="echelle" aria-hidden="true"><canvas id="echelle"></canvas></div>
+
+    <nav class="outils">
+      <button type="button" id="btn-demo" class="verre bouton" aria-pressed="false">Mode démo</button>
+      <button type="button" id="btn-centre" class="verre bouton rond" aria-label="Revenir à Montréal" title="Revenir à Montréal">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
+      </button>
+    </nav>
+
+    <footer class="credits">
+      <span>Avions : <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a></span>
+      <span><a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)</span>
+      <button type="button" id="btn-credits">Tous les crédits</button>
+    </footer>
+
+    <dialog id="credits" class="verre">
+      <h2>Crédits</h2>
+      <dl>
+        <dt>Positions des avions</dt>
+        <dd><a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, usage personnel et non commercial. Les données sont fournies sans garantie : ne pas utiliser pour la navigation.</dd>
+        <dt>Images satellites</dt>
+        <dd>EOxCloudless <a href="https://cloudless.eox.at" target="_blank" rel="noopener">https://cloudless.eox.at</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), licence <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.</dd>
+        <dt>Relief</dt>
+        <dd>
+          <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> (Mapzen, AWS).
+          <span lang="en">Canada terrain data contains information licensed under the Open Government Licence – Canada. United States 3DEP and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. Australia © Commonwealth of Australia (Geoscience Australia) 2017. Austria © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich. Europe produced using Copernicus data and information funded by the European Union – EU-DEM layers. Mexico source: INEGI, Continental relief, 2016. New Zealand Copyright 2011 Crown copyright © Land Information New Zealand and the New Zealand Government (All rights reserved). Norway © Kartverket. United Kingdom © Environment Agency copyright and/or database right 2015. All rights reserved. ArcticDEM created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736.</span>
+        </dd>
+        <dt>Outils</dt>
+        <dd><a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a> (Apache 2.0), police <a href="https://b612-font.com" target="_blank" rel="noopener">B612</a> (OFL), géoïde EGM96 de la NGA.</dd>
+      </dl>
+      <form method="dialog"><button class="bouton plein">Fermer</button></form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,65 @@
+import type { Flotte } from '../mouvement/flotte';
+
+/** Avions affichés dont l'indicatif contient le texte ; ceux qui commencent par lui d'abord. */
+export function chercher(flotte: Flotte, texte: string): { hex: string; indicatif: string; type: string | null }[] {
+  const q = texte.replace(/\s/g, '').toUpperCase();
+  if (!q) return [];
+  return [...flotte.avions.values()]
+    .flatMap((a) => {
+      const r = a.etat?.releve;
+      return !a.sortant && a.opacite > 0 && r?.indicatif?.toUpperCase().includes(q) ? [{ hex: a.hex, indicatif: r.indicatif, type: r.type }] : [];
+    })
+    .sort((a, b) => Number(b.indicatif.startsWith(q)) - Number(a.indicatif.startsWith(q)) || a.indicatif.localeCompare(b.indicatif))
+    .slice(0, 8);
+}
+
+export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void): void {
+  const champ = document.querySelector<HTMLInputElement>('#recherche')!;
+  const liste = document.querySelector<HTMLUListElement>('#resultats')!;
+  const boite = champ.parentElement!;
+
+  const fermer = () => (liste.hidden = true);
+  const prendre = (hex: string) => {
+    champ.value = '';
+    fermer();
+    champ.blur();
+    choisir(hex);
+  };
+  const afficher = () => {
+    const res = chercher(flotte, champ.value);
+    liste.hidden = !champ.value.trim();
+    liste.replaceChildren(
+      ...res.map((a) => {
+        const li = document.createElement('li');
+        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: a.indicatif });
+        b.append(Object.assign(document.createElement('small'), { textContent: a.type ?? '' }));
+        b.onclick = () => prendre(a.hex);
+        li.append(b);
+        return li;
+      }),
+    );
+    if (!res.length) {
+      const li = document.createElement('li');
+      li.append(Object.assign(document.createElement('p'), { textContent: 'Aucun avion affiché avec cet indicatif.' }));
+      liste.append(li);
+    }
+  };
+  champ.addEventListener('input', afficher);
+  champ.addEventListener('focus', afficher);
+  boite.addEventListener('keydown', (e) => {
+    const boutons = [...liste.querySelectorAll('button')];
+    const i = boutons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Enter' && document.activeElement === champ) boutons[0]?.click();
+    else if (e.key === 'ArrowDown') boutons[Math.min(i + 1, boutons.length - 1)]?.focus();
+    else if (e.key === 'ArrowUp') (i > 0 ? boutons[i - 1] : champ).focus();
+    else if (e.key === 'Escape') {
+      fermer();
+      champ.blur();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!boite.contains(e.target as Node)) fermer();
+  });
+}

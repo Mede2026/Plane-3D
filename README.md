@@ -1,1 +1,92 @@
 # Plane-3D
+
+Les avions autour de Montréal, en direct et en 3D.
+
+## Lancer le site
+
+Il faut [Node.js](https://nodejs.org) 22.12 ou plus récent.
+
+```bash
+npm install
+npm run dev
+```
+
+Ouvre ensuite <http://localhost:5173>. Pour la démo sans données réelles : <http://localhost:5173/?demo>.
+
+| Commande | Effet |
+|---|---|
+| `npm run dev` | Lance le site sur ton ordinateur |
+| `npm test` | Vérifie l'interpolation, les unités, le passage de 359° à 0° et le proxy |
+| `npm run build` | Prépare la version finale dans `dist/` |
+| `npm run dev -- --host` | Permet d'ouvrir le site sur ton iPhone (même Wi-Fi) |
+
+## Où changer quoi
+
+| Pour changer... | Fichier |
+|---|---|
+| La région, le retard, les modèles 3D | `src/config.ts` |
+| La source des données | `src/donnees/source.ts` |
+| Le mouvement | `src/mouvement/trajectoire.ts` |
+| L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
+
+## Ajouter ton modèle A320
+
+1. Place le fichier ici : `public/models/a320.glb`
+2. Vérifie-le : `node scripts/inspecter-modele.mjs public/models/a320.glb`
+3. Ajuste `echelle`, `correctionCap` et `hauteurOrigine` dans `src/config.ts` au besoin.
+
+Sans ce fichier, le site utilise un avion simple, créé par `npm run modele`. La console du navigateur
+affiche alors une erreur 404 pour `a320.glb` : c'est normal, elle disparaît quand tu ajoutes le fichier.
+Vérifie aussi que la licence du modèle permet de le publier.
+
+## Mettre en ligne
+
+GitHub Pages héberge le site. Supabase héberge le **proxy** : un petit relais entre le site et adsb.fi,
+qui garde les réponses en cache pour que tous les visiteurs partagent les mêmes requêtes.
+
+### 1. Supabase
+
+Crée un projet sur [supabase.com](https://supabase.com), puis :
+
+```bash
+npx supabase login
+npx supabase link --project-ref TON_PROJET
+npx supabase db push
+npx supabase secrets set ORIGINES_PERMISES=https://TON_COMPTE.github.io
+npx supabase functions deploy avions
+```
+
+`ORIGINES_PERMISES` est l'adresse du site **sans** le nom du dépôt et sans `/` à la fin.
+Pour en mettre plusieurs, sépare-les par une virgule.
+
+La fonction lit la clé secrète nommée `default` du projet. Si elle répond « Erreur interne »,
+vérifie que cette clé existe dans **Settings > API Keys**.
+
+### 2. GitHub Pages
+
+1. Dans le dépôt : **Settings > Pages > Source > GitHub Actions**.
+2. Dans **Settings > Secrets and variables > Actions > Variables**, ajoute `VITE_PROXY_AVIONS` avec la valeur
+   `https://TON_PROJET.supabase.co/functions/v1/avions`. Cette adresse est publique, ce n'est pas un secret.
+3. Dans **Actions > Mettre en ligne sur GitHub Pages**, clique sur **Run workflow**.
+
+Rien n'est publié automatiquement : c'est toujours toi qui lances la mise en ligne.
+Le bouton **Run workflow** apparaît quand ce fichier est sur la branche principale.
+
+**À surveiller :** un onglet ouvert fait environ 1 800 demandes à l'heure à Supabase.
+Vérifie la limite de ton forfait avant de partager le site à beaucoup de monde.
+
+Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans `supabase/functions/avions/logique.ts`.
+
+## Limites connues
+
+- Les images satellites ont une précision d'environ 10 mètres : elles sont floues près des pistes.
+- Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
+- L'éclairage est toujours de jour. Le vrai cycle jour/nuit est prévu pour la version 2.
+- Ne pas utiliser pour la navigation.
+
+## Crédits et conditions
+
+- **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement.
+- **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
+- **Relief :** [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
+- **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), police B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).

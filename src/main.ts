@@ -1,0 +1,198 @@
+import '@fontsource/b612/latin-400.css';
+import '@fontsource/b612/latin-700.css';
+import '@fontsource/b612-mono/latin-400.css';
+import '@fontsource/b612-mono/latin-700.css';
+import './style.css';
+import { BoundingSphere, type Cartesian2, HeadingPitchRange, Math as CMath, ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
+import { ZONE } from './config';
+import { CoucheAvions } from './carte/avions';
+import { MOBILE, creerCarte, recentrer } from './carte/carte';
+import { chargerGeoide } from './carte/geoide';
+import { Poursuite } from './carte/poursuite';
+import { Demo } from './donnees/demo';
+import { Interrogation, type Statut } from './donnees/interrogation';
+import { chargerAvions, sourceDisponible } from './donnees/source';
+import { Echelle } from './interface/echelle';
+import { Fiche } from './interface/fiche';
+import { brancherRecherche } from './interface/recherche';
+import { Flotte } from './mouvement/flotte';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function avis(titre: string, texte: string, demo: boolean): void {
+  const el = $('avis');
+  el.querySelector('h2')!.textContent = titre;
+  el.querySelector('p')!.textContent = texte;
+  el.querySelector('button')!.hidden = !demo;
+  el.hidden = false;
+}
+
+async function lancer(): Promise<void> {
+  const carte = creerCarte($('carte'));
+  const { scene } = carte;
+  recentrer(carte, true);
+  // Les étiquettes de la carte ont besoin de la police avant d'être dessinées.
+  const [geoide] = await Promise.all([chargerGeoide(), document.fonts.load('700 26px "B612 Mono"').catch(() => [])]);
+
+  const flotte = new Flotte(geoide);
+  const couche = new CoucheAvions(scene, flotte);
+  const poursuite = new Poursuite(scene);
+  const echelle = new Echelle($<HTMLCanvasElement>('echelle'));
+
+  // Sélection et suivi
+  let perduDepuis = 0;
+  let idSuivi = 0;
+  const suivre = () => {
+    const v = couche.trouver(couche.choisi);
+    if (!v || poursuite.hex) poursuite.arreter();
+    else {
+      poursuite.suivre(v);
+      idSuivi = v.avion.id;
+    }
+    fiche.suivi(poursuite.hex !== null);
+  };
+  const choisir = (hex: string | null) => {
+    if (hex === couche.choisi) return;
+    poursuite.arreter();
+    fiche.suivi(false);
+    couche.choisi = hex;
+    couche.trainees.rafraichir();
+    perduDepuis = 0;
+    if (!hex) fiche.fermer();
+  };
+  const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre });
+
+  brancherRecherche(flotte, (hex) => {
+    choisir(hex);
+    const v = couche.trouver(hex);
+    if (!v) return;
+    scene.camera.flyToBoundingSphere(new BoundingSphere(v.position, 1), {
+      duration: 1.8,
+      offset: new HeadingPitchRange(CMath.toRadians(v.cap + 25), CMath.toRadians(-22), 9_000),
+    });
+  });
+
+  const souris = new ScreenSpaceEventHandler(scene.canvas);
+  souris.setInputAction((e: { position: Cartesian2 }) => {
+    choisir(couche.viser(e.position.x, e.position.y, MOBILE ? 34 : 24));
+  }, ScreenSpaceEventType.LEFT_CLICK);
+  if (!MOBILE) {
+    let attente = false;
+    scene.canvas.addEventListener('pointermove', (e) => {
+      if (attente || e.buttons) return;
+      attente = true;
+      requestAnimationFrame(() => {
+        attente = false;
+        scene.canvas.style.cursor = couche.viser(e.offsetX, e.offsetY, 24) ? 'pointer' : '';
+      });
+    });
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$<HTMLDialogElement>('credits').open) choisir(null);
+  });
+  $('btn-centre').onclick = () => {
+    poursuite.arreter();
+    fiche.suivi(false);
+    recentrer(carte);
+  };
+  $('btn-credits').onclick = () => $<HTMLDialogElement>('credits').showModal();
+
+  // Données : en direct ou démo
+  let demo = false;
+  let statut: Statut = { etat: 'connexion' };
+  let boucle: Interrogation;
+  const demarrer = (modeDemo: boolean) => {
+    boucle?.arreter();
+    choisir(null);
+    flotte.vider();
+    couche.vider();
+    demo = modeDemo;
+    $('demo').hidden = !demo;
+    $('avis').hidden = true;
+    const b = $('btn-demo');
+    b.setAttribute('aria-pressed', String(demo));
+    b.textContent = demo ? 'Quitter la démo' : 'Mode démo';
+    const faux = new Demo();
+    boucle = new Interrogation(
+      demo ? async () => faux.lire() : (signal) => chargerAvions(ZONE, signal),
+      (lot) => flotte.recevoir(lot),
+      (s) => (statut = s),
+    );
+    if (!demo && !sourceDisponible) {
+      avis('Le direct n’est pas configuré', 'Il manque l’adresse de la fonction Supabase (voir le README). La démo fonctionne sans elle.', true);
+      statut = { etat: 'pause' };
+      return;
+    }
+    if (!document.hidden) boucle.demarrer();
+  };
+  $('btn-demo').onclick = () => demarrer(!demo);
+  $('avis').querySelector('button')!.onclick = () => demarrer(true);
+  document.addEventListener('visibilitychange', () => {
+    if (!demo && !sourceDisponible) return;
+    if (document.hidden) boucle.arreter();
+    else boucle.demarrer();
+  });
+
+  const ecrireStatut = () => {
+    const el = $('statut');
+    let nb = 0;
+    for (const a of flotte.avions.values()) if (a.opacite > 0 && !a.sortant) nb++;
+    const avions = `${nb} avion${nb > 1 ? 's' : ''}`;
+    let etat: string = statut.etat;
+    let texte = 'Connexion…';
+    if (statut.etat === 'direct') {
+      etat = demo ? 'demo' : 'direct';
+      texte = demo ? `Démo · ${avions}` : `En direct · ${avions}`;
+    } else if (statut.etat === 'pause') texte = 'En pause';
+    else if (statut.etat === 'erreur') {
+      const s = Math.max(0, Math.ceil((statut.repriseMs - Date.now()) / 1000));
+      texte = `${statut.code === 429 ? 'Trop de demandes' : 'Signal perdu'} · essai dans ${s} s`;
+    }
+    el.dataset.etat = etat;
+    const span = el.querySelector('span')!;
+    if (span.textContent !== texte) span.textContent = texte;
+  };
+
+  // Boucle principale, juste avant chaque image
+  let avant = performance.now();
+  let prochaineUi = 0;
+  scene.preUpdate.addEventListener(() => {
+    const t = performance.now();
+    const dt = Math.min(0.25, (t - avant) / 1000);
+    avant = t;
+    flotte.avancer(dt);
+    couche.avancer(dt, t);
+
+    const v = couche.trouver(couche.choisi);
+    if (couche.choisi && !v) {
+      perduDepuis ||= t;
+      if (t - perduDepuis > 1500) choisir(null);
+    } else perduDepuis = 0;
+    if (v && poursuite.hex) {
+      if (v.avion.id !== idSuivi) {
+        poursuite.suivre(v);
+        idSuivi = v.avion.id;
+      }
+      poursuite.avancer(v, dt);
+    }
+    if (t > prochaineUi) {
+      prochaineUi = t + 100;
+      ecrireStatut();
+      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude);
+      echelle.dessiner(couche.visuels.values(), couche.choisi);
+    }
+  });
+  scene.renderError.addEventListener((_, e) => {
+    console.error(e);
+    boucle.arreter();
+    avis('L’affichage 3D s’est arrêté', 'Recharge la page pour continuer.', false);
+  });
+
+  demarrer(new URLSearchParams(location.search).has('demo'));
+  if (import.meta.env.DEV) Object.assign(window, { plane: { carte, flotte, couche, poursuite, choisir, suivre } });
+}
+
+lancer().catch((e) => {
+  console.error(e);
+  avis('La carte 3D n’a pas pu démarrer', 'Ton navigateur doit prendre en charge WebGL 2. Essaie une version récente de Safari ou de Chrome.', false);
+});
