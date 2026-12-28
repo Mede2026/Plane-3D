@@ -18,13 +18,15 @@
     <div class="vignette" aria-hidden="true"></div>
 
     <header class="haut">
-      <div class="verre entete">
-        <h1>Plane<span>3D</span></h1>
-        <p id="statut" class="statut" role="status"><i></i><span>Connexion…</span></p>
-      </div>
       <div class="verre recherche">
+        <div class="entete">
+          <h1>Plane<span>3D</span></h1>
+          <p id="statut" class="statut" role="status"><i></i><span>Connexion…</span></p>
+        </div>
+        <div class="champ">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.500" cy="8.500" r="5.500" /><path d="m13 13 4.500 4.500" /></svg>
         <input id="recherche" type="search" placeholder="Chercher un indicatif" aria-label="Chercher un avion par indicatif" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
+        </div>
         <ul id="resultats" hidden></ul>
       </div>
     </header>
@@ -38,19 +40,27 @@
     </section>
 
     <article id="fiche" class="verre fiche" aria-label="Fiche de l’avion" hidden></article>
+    <section id="photo" class="verre fiche photo-panneau" aria-label="Prochaine photo" hidden></section>
 
     <div class="echelle" aria-hidden="true"><canvas id="echelle"></canvas></div>
 
     <nav class="outils">
-      <button type="button" id="btn-demo" class="verre bouton" aria-pressed="false">Mode démo</button>
+      <button type="button" id="btn-photo" class="verre bouton" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z" /><circle cx="12" cy="13" r="3.500" /></svg>Prochaine photo
+      </button>
+      <button type="button" id="btn-demo" class="verre bouton" aria-pressed="false">Démo</button>
       <button type="button" id="btn-centre" class="verre bouton rond" aria-label="Revenir à Montréal" title="Revenir à Montréal">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
       </button>
+      <button type="button" id="btn-moins" class="verre bouton rond" aria-label="Dézoomer" title="Dézoomer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+      <button type="button" id="btn-plus" class="verre bouton rond" aria-label="Zoomer" title="Zoomer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg></button>
     </nav>
 
     <footer class="credits">
       <span>Avions : <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a></span>
       <span><a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)</span>
+      <span>Photos aériennes : <a href="https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec" target="_blank" rel="noopener">MRNF, Québec</a> (CC BY 4.0), USDA/USGS</span>
+      <span>Relief : <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a></span>
       <button type="button" id="btn-credits">Tous les crédits</button>
     </footer>
 
@@ -61,8 +71,13 @@
         <dd><a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, usage personnel et non commercial. Les données sont fournies sans garantie : ne pas utiliser pour la navigation.</dd>
         <dt>Images satellites</dt>
         <dd>EOxCloudless <a href="https://cloudless.eox.at" target="_blank" rel="noopener">https://cloudless.eox.at</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), licence <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.fr" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>.</dd>
+        <dt>Photos aériennes</dt>
+        <dd>Québec : <a href="https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec" target="_blank" rel="noopener">Ministère des Ressources naturelles et des Forêts</a>, inventaire écoforestier 2018 et 2025, licence <a href="https://creativecommons.org/licenses/by/4.0/deed.fr" target="_blank" rel="noopener">CC BY 4.0</a> (couleurs ajustées). États-Unis : <span lang="en">USDA, USGS The National Map: Orthoimagery</span>.</dd>
+        <dt>Trajets, propriétaires et photos</dt>
+        <dd>Trajets : <a href="https://github.com/vradarserver/standing-data" target="_blank" rel="noopener">Virtual Radar Server</a> (CC0) servi par adsb.lol, et <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a> (trajets de David Taylor et Jim Mason, avions de PlaneBase). Photos : <a href="https://airport-data.com" target="_blank" rel="noopener">airport-data.com</a>, droits aux photographes nommés sur chaque page.</dd>
         <dt>Relief</dt>
         <dd>
+          <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a> et ses sources. En secours :
           <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Terrain Tiles</a> (Mapzen, AWS).
           <span lang="en">Canada terrain data contains information licensed under the Open Government Licence – Canada. United States 3DEP and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. Australia © Commonwealth of Australia (Geoscience Australia) 2017. Austria © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich. Europe produced using Copernicus data and information funded by the European Union – EU-DEM layers. Mexico source: INEGI, Continental relief, 2016. New Zealand Copyright 2011 Crown copyright © Land Information New Zealand and the New Zealand Government (All rights reserved). Norway © Kartverket. United Kingdom © Environment Agency copyright and/or database right 2015. All rights reserved. ArcticDEM created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736.</span>
         </dd>

@@ -73,6 +73,11 @@ export class Trajectoire {
     return this.points.at(-1)?.releve ?? null;
   }
 
+  /** Dernier état connu, sans le retard d'affichage : sert aux prédictions. */
+  get actuel(): { alt: number | null; virage: number } {
+    return { alt: this.points.at(-1)?.alt ?? null, virage: this.virage(this.points.length - 1) };
+  }
+
   /**
    * Ajoute un point. `alt` est l'altitude au-dessus de la mer, `tRendu` l'instant affiché.
    * « rupture » : le point n'est pas raccordable, il faut une nouvelle trajectoire.
@@ -174,6 +179,7 @@ export class Trajectoire {
 
   /** Vitesse de virage (degrés/s) autour du point `i`. */
   private virage(i: number): number {
+    if (this.points.length < 2) return 0;
     const a = this.points[Math.max(0, i - 1)];
     const b = this.points[Math.min(this.points.length - 1, i + 1)];
     const dt = (b.t - a.t) / 1000;

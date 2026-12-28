@@ -2,7 +2,7 @@
 // par un fichier qui exporte aussi `chargerAvions`, `CREDIT` et `sourceDisponible`.
 // Doc : https://github.com/adsbfi/opendata
 import { noeudsVersMs, piedsMinVersMs, piedsVersMetres } from '../mouvement/unites';
-import type { Lot, Releve, Zone } from './types';
+import type { Details, Lot, Releve, Zone } from './types';
 
 export const CREDIT = { nom: 'adsb.fi', url: 'https://adsb.fi' };
 
@@ -34,11 +34,40 @@ interface AvionBrut {
   baro_rate?: number;
   geom_rate?: number;
   roll?: number;
+  type?: string;
+  ownOp?: string;
+  year?: string;
+  category?: string;
+  dbFlags?: number;
+  squawk?: string;
+  emergency?: string;
+  nav_altitude_mcp?: number;
+  nav_heading?: number;
+  nav_qnh?: number;
+  nav_modes?: string[];
+  ias?: number;
+  tas?: number;
+  mach?: number;
+  mag_heading?: number;
+  track_rate?: number;
+  wd?: number;
+  ws?: number;
+  oat?: number;
+  messages?: number;
+  rssi?: number;
+  dst?: number;
 }
 interface ReponseBrute {
   now?: number;
   ac?: AvionBrut[];
 }
+
+export const SANS_DETAILS: Details = {
+  proprietaire: null, annee: null, categorie: null, militaire: false, transpondeur: null, urgence: null,
+  altPressionPi: null, altGpsPi: null, altChoisiePi: null, capChoisi: null, calageHpa: null, modes: [],
+  vitesseIndiqueeKt: null, vitesseAirKt: null, mach: null, capMagnetique: null, virage: null, ventDe: null,
+  ventKt: null, tempExt: null, source: null, messages: null, signalDb: null, distanceNM: null,
+};
 
 const nombre = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const texte = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -76,6 +105,32 @@ export function lireReponse(brut: ReponseBrute): Lot {
       capVrai: nombre(a.true_heading),
       monteeMs: convertir(a.baro_rate ?? a.geom_rate, piedsMinVersMs),
       roulis: nombre(a.roll),
+      details: {
+        proprietaire: texte(a.ownOp),
+        annee: texte(a.year),
+        categorie: texte(a.category),
+        militaire: ((nombre(a.dbFlags) ?? 0) & 1) === 1,
+        transpondeur: texte(a.squawk),
+        urgence: texte(a.emergency),
+        altPressionPi: nombre(a.alt_baro),
+        altGpsPi: nombre(a.alt_geom),
+        altChoisiePi: nombre(a.nav_altitude_mcp),
+        capChoisi: nombre(a.nav_heading),
+        calageHpa: nombre(a.nav_qnh),
+        modes: Array.isArray(a.nav_modes) ? a.nav_modes.filter((m) => typeof m === 'string') : [],
+        vitesseIndiqueeKt: nombre(a.ias),
+        vitesseAirKt: nombre(a.tas),
+        mach: nombre(a.mach),
+        capMagnetique: nombre(a.mag_heading),
+        virage: nombre(a.track_rate),
+        ventDe: nombre(a.wd),
+        ventKt: nombre(a.ws),
+        tempExt: nombre(a.oat),
+        source: texte(a.type),
+        messages: nombre(a.messages),
+        signalDb: nombre(a.rssi),
+        distanceNM: nombre(a.dst),
+      },
     });
   }
   return { maintenantMs, avions };

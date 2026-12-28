@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SANS_DETAILS } from '../src/donnees/source';
 import type { Releve } from '../src/donnees/types';
 import { Trajectoire, distanceM } from '../src/mouvement/trajectoire';
 import { ecart } from '../src/mouvement/angles';
@@ -9,7 +10,7 @@ function releve(p: Partial<Releve> & { s: number }): Releve {
   return {
     hex: 'abc123', indicatif: 'TST1', type: 'A320', description: null, immatriculation: null,
     instantMs: s * 1000, lat: 45.5, lon: -73.5, auSol: false, altGpsM: 3000, altPressionM: 3000,
-    vitesseMs: 200, route: 0, capVrai: null, monteeMs: 0, roulis: null, ...reste,
+    vitesseMs: 200, route: 0, capVrai: null, monteeMs: 0, roulis: null, details: SANS_DETAILS, ...reste,
   };
 }
 /** Avion plein nord à 200 m/s. */

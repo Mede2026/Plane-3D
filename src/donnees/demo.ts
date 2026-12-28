@@ -2,6 +2,7 @@
 import { ZONE } from '../config';
 import { RAD, borner, ecart, normaliser } from '../mouvement/angles';
 import { noeudsVersMs, piedsMinVersMs, piedsVersMetres } from '../mouvement/unites';
+import { SANS_DETAILS } from './source';
 import type { Lot, Releve } from './types';
 
 interface Faux {
@@ -151,6 +152,7 @@ export class Demo {
       capVrai: null,
       monteeMs: auSol ? null : a.vz,
       roulis: null,
+      details: SANS_DETAILS,
     };
   }
 }

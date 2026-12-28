@@ -5,7 +5,8 @@
 | Sujet | Décision | Écarté |
 |---|---|---|
 | Images | EOxCloudless 2025 (CC BY-NC-SA 4.0, sans clé) | Esri : abonnement exigé selon le résumé de ses conditions |
-| Relief | AWS Terrain Tiles, format Terrarium | Cesium ion : compte requis |
+| Photos du sol | Québec, inventaire écoforestier 2018 et 2025, 20 cm (CC BY 4.0) ; plus nettes qu'Esri à YUL, Boucherville, YQB et au Massif | `Imagerie_Continue` : réservée au personnel gouvernemental selon une page de l'IGO. GéoMont 2023 : même précision, ne couvre ni YUL ni Boucherville |
+| Relief | Mapterhorn, puis AWS Terrain Tiles en secours | Cesium ion : compte requis. `Relief_1m_Continu` : image ombrée, pas des altitudes |
 | Avions | adsb.fi v3, isolé dans `src/donnees/source.ts` | |
 | Mouvement | Retard de 5 s, courbe de Hermite, puis prolongation et fondu | Afficher la dernière position : saccades |
 | Mise en ligne | Supabase Edge Function, cache et verrou dans Postgres | Cache en mémoire : pas partagé entre les visiteurs |

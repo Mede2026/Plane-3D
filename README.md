@@ -27,6 +27,8 @@ Ouvre ensuite <http://localhost:5173>. Pour la démo sans données réelles : <h
 | La région, le retard, les modèles 3D | `src/config.ts` |
 | La source des données | `src/donnees/source.ts` |
 | Le mouvement | `src/mouvement/trajectoire.ts` |
+| Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/relief.ts` |
+| La prédiction « Prochaine photo » | `src/mouvement/passages.ts` |
 | L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
 
 ## Ajouter ton modèle A320
@@ -79,7 +81,10 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 
 ## Limites connues
 
-- Les images satellites ont une précision d'environ 10 mètres : elles sont floues près des pistes.
+- Les photos à 20 cm couvrent le Grand Montréal, une partie de la Montérégie et de l'Estrie, Québec et Charlevoix. Ailleurs au Québec, l'image satellite a une précision d'environ 10 mètres.
+- « Prochaine photo » suppose que l'avion garde son cap et sa vitesse. Marge mesurée sur 24 vrais avions, respectée 9 fois sur 10 : environ ±1 s à 30 s d'avance, ±4 s à 1 minute, ±15 s à 2 minutes. Elle est bien plus grande si l'avion tourne. Au-delà de 2 minutes, c'est un ordre de grandeur.
+- Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
+- Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
 - L'éclairage est toujours de jour. Le vrai cycle jour/nuit est prévu pour la version 2.
 - Ne pas utiliser pour la navigation.
@@ -88,5 +93,7 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 
 - **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement.
 - **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
-- **Relief :** [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
+- **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS.
+- **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).
+- **Relief :** [© Mapterhorn](https://mapterhorn.com/attribution), et en secours [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
 - **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), police B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).

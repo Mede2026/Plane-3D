@@ -1,18 +1,24 @@
-import type { Releve } from '../donnees/types';
 import { rvb } from '../carte/couleurs';
+import { type Infos, chargerInfos } from '../donnees/infos';
+import type { Releve } from '../donnees/types';
+import type { Passage } from '../mouvement/passages';
+import { sections } from './details';
 import * as f from './format';
+import { heureExacte, rebours } from './photo';
 
-const ECART_LIGNES = [
+const LIGNES = [
+  ['altitude', 'Altitude', f.altitude],
   ['vitesse', 'Vitesse', f.vitesse],
   ['montee', 'Montée / descente', f.montee],
   ['cap', 'Cap', f.cap],
-  ['immat', 'Immatriculation', (r: Releve): f.Mesure => (r.immatriculation ? [r.immatriculation, ''] : null)],
 ] as const;
 
-/** Panneau d'information de l'avion choisi. Textes insérés avec textContent : aucun HTML externe. */
+/** Fiche de l'avion choisi. Textes insérés avec textContent : aucun HTML venu d'Internet. */
 export class Fiche {
-  private q: <T extends Element>(s: string) => T;
+  private q: <T extends Element = HTMLElement>(s: string) => T;
   private dernier: Releve | null = null;
+  private infosDe = '';
+  private infos: Infos | null = null;
 
   constructor(
     private el: HTMLElement,
@@ -21,52 +27,103 @@ export class Fiche {
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div>
         <button type="button" class="fermer" aria-label="Fermer la fiche"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
-      <div class="principal"><div><small>Altitude</small><b></b><small class="alt2"></small></div>
-        <svg class="boussole" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29"/><text x="32" y="12">N</text>
-          <path class="aiguille" d="M32 15l8 27-8-5-8 5z"/></svg></div>
-      <dl class="mesures">${ECART_LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
-      <button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>`;
+      <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
+      <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
+      <p class="proche" hidden></p>
+      <p class="perdu" hidden>Signal perdu : aucune antenne ne capte cet avion en ce moment. C’est fréquent près du sol.</p>
+      <div class="deux"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
+        <button type="button" class="bouton plus" aria-expanded="false">Plus d’infos</button></div>
+      <div class="tout" hidden><a class="photo" target="_blank" rel="noopener" hidden>Voir une photo de cet avion sur airport-data.com</a><div class="sections"></div></div>`;
     this.q = (s) => el.querySelector(s)!;
     this.q<HTMLButtonElement>('.fermer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.suivre').onclick = actions.suivre;
+    const plus = this.q<HTMLButtonElement>('.plus');
+    plus.onclick = () => {
+      const ouvert = this.q('.tout').hidden;
+      this.q('.tout').hidden = !ouvert;
+      plus.setAttribute('aria-expanded', String(ouvert));
+      plus.textContent = ouvert ? 'Moins d’infos' : 'Plus d’infos';
+      if (this.dernier) this.dessinerTout(this.dernier);
+    };
   }
 
-  montrer(r: Releve, altM: number): void {
+  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean): void {
     this.el.style.setProperty('--teinte', `rgb(${rvb(r.auSol ? 0 : altM).join(' ')})`);
-    if (this.el.hidden) {
-      this.el.hidden = false;
-      document.body.classList.add('fiche-ouverte');
-    }
+    this.el.hidden = false;
+    this.q('.perdu').hidden = visible;
+    const proche = this.q('.proche');
+    proche.hidden = !passage || passage.quandMs < maintenant - 3000;
+    if (passage) proche.textContent = `Passe près de toi à ${heureExacte(passage.quandMs)} (${rebours(passage.quandMs - maintenant)})`;
+    this.demanderInfos(r);
     if (r === this.dernier) return;
     this.dernier = r;
-    this.q('h2').textContent = r.indicatif ?? f.ABSENT;
-    this.q('.modele').textContent = r.type ? [r.type, r.description].filter(Boolean).join(' · ') : `Type : ${f.ABSENT.toLowerCase()}`;
-    const a = f.altitude(r);
-    this.q('.principal b').textContent = a?.[0] ?? f.ABSENT;
-    this.q('.principal b').classList.toggle('absent', !a);
-    this.q('.alt2').textContent = a?.[1] ?? '';
-    for (const [id, , lire] of ECART_LIGNES) {
-      const dd = this.q<HTMLElement>(`[data-id=${id}]`);
-      const m = lire(r);
-      dd.classList.toggle('absent', !m);
-      dd.textContent = m?.[0] ?? f.ABSENT;
-      if (m?.[1]) dd.append(Object.assign(document.createElement('small'), { textContent: m[1] }));
-    }
-    const cap = r.capVrai ?? r.route;
-    const aiguille = this.q<SVGElement>('.aiguille');
-    aiguille.style.display = cap === null ? 'none' : '';
-    if (cap !== null) aiguille.style.transform = `rotate(${cap}deg)`;
+    this.q('h2').textContent = r.indicatif ?? r.immatriculation ?? r.hex.toUpperCase();
+    this.entete(r);
+    for (const [id, , lire] of LIGNES) this.valeur(this.q(`[data-id=${id}]`), lire(r));
+    if (!this.q('.tout').hidden) this.dessinerTout(r);
+  }
+
+  private entete(r: Releve): void {
+    this.q('.modele').textContent = [r.type ?? 'Type non disponible', r.immatriculation ?? 'immat. non disponible', this.infos?.compagnie].filter(Boolean).join(' · ');
+  }
+
+  private valeur(dd: HTMLElement, m: f.Mesure): void {
+    dd.classList.toggle('absent', !m);
+    dd.textContent = m?.[0] ?? f.ABSENT;
+    if (m?.[1]) dd.append(Object.assign(document.createElement('small'), { textContent: m[1] }));
+  }
+
+  private demanderInfos(r: Releve): void {
+    const cle = `${r.hex}/${r.indicatif ?? ''}`;
+    if (cle === this.infosDe) return;
+    this.infosDe = cle;
+    this.infos = null;
+    this.q('.trajet').hidden = true;
+    this.q('.photo').hidden = true;
+    void chargerInfos(r.hex, r.indicatif, r).then((i) => {
+      if (this.infosDe !== cle) return;
+      this.infos = i;
+      this.entete(r);
+      this.q('.trajet').hidden = !i.trajet;
+      if (i.trajet) {
+        this.q('.de').textContent = i.trajet.de.code;
+        this.q('.vers').textContent = i.trajet.a.code;
+        this.q('.de-v').textContent = i.trajet.de.ville;
+        this.q('.vers-v').textContent = i.trajet.a.ville;
+      }
+      this.q('.photo').hidden = !i.photo;
+      if (i.photo) this.q<HTMLAnchorElement>('.photo').href = i.photo;
+      if (this.dernier) this.dessinerTout(this.dernier);
+    });
+  }
+
+  private dessinerTout(r: Releve): void {
+    const toutes = sections(r);
+    toutes[0][1].splice(1, 0, ['Immatriculation', r.immatriculation], ['Propriétaire', this.infos?.proprietaire ?? r.details.proprietaire], ['Pays', this.infos?.pays ?? null], ['Compagnie', this.infos?.compagnie ?? null]);
+    if (this.infos?.modele) toutes[0][1][0][1] = this.infos.modele;
+    this.q('.sections').replaceChildren(
+      ...toutes.flatMap(([titre, lignes]) => {
+        const h = Object.assign(document.createElement('h3'), { textContent: titre });
+        const dl = document.createElement('dl');
+        for (const [nom, v] of lignes) {
+          const dd = Object.assign(document.createElement('dd'), { textContent: v ?? f.ABSENT, className: v === null ? 'absent' : '' });
+          dl.append(Object.assign(document.createElement('dt'), { textContent: nom }), dd);
+        }
+        return [h, dl];
+      }),
+    );
   }
 
   suivi(actif: boolean): void {
     const b = this.q<HTMLButtonElement>('.suivre');
     b.setAttribute('aria-pressed', String(actif));
-    b.textContent = actif ? 'Arrêter le suivi' : 'Suivre';
+    b.textContent = actif ? 'Arrêter' : 'Suivre';
   }
 
   fermer(): void {
     this.el.hidden = true;
     this.dernier = null;
-    document.body.classList.remove('fiche-ouverte');
+    this.infosDe = '';
+    this.infos = null;
   }
 }

@@ -16,7 +16,7 @@ export function chercher(flotte: Flotte, texte: string): { hex: string; indicati
 export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void): void {
   const champ = document.querySelector<HTMLInputElement>('#recherche')!;
   const liste = document.querySelector<HTMLUListElement>('#resultats')!;
-  const boite = champ.parentElement!;
+  const boite = champ.closest<HTMLElement>('.recherche')!;
 
   const fermer = () => (liste.hidden = true);
   const prendre = (hex: string) => {

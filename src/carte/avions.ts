@@ -1,5 +1,5 @@
 import {
-  type Billboard, BillboardCollection, Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRoll, type Label,
+  Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRoll, type Label,
   LabelCollection, LabelStyle, Material, Matrix4, Model, type Polyline, PolylineCollection, Quaternion, type Scene,
   SceneTransforms, Transforms, VerticalOrigin,
 } from 'cesium';
@@ -14,28 +14,9 @@ const MODELES_MAX = MOBILE ? 10 : 28;
 /** Entre 3D et icône, deux distances différentes évitent les clignotements. */
 const PRES = MOBILE ? 14_000 : 24_000;
 const LOIN = PRES * 1.25;
-const TAILLE_MIN = 34;
-const ICONE = 64;
-
-/** Silhouette d'avion vue de dessus, le nez vers le haut. */
-function dessinerIcone(): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = c.height = ICONE;
-  const x = c.getContext('2d')!;
-  const p = new Path2D(
-    'M32 5c2.300 0 3.700 4 3.700 9v9.500L57 37.500v4.300l-21.300-6V49l6.300 4.800v3.400L32 54.600l-10 2.600v-3.400L28.300 49V35.800L7 41.800v-4.300l21.300-14V14c0-5 1.400-9 3.700-9z',
-  );
-  x.lineJoin = 'round';
-  x.shadowColor = 'rgba(0,0,0,.55)';
-  x.shadowBlur = 5;
-  x.strokeStyle = 'rgba(6,14,22,.9)';
-  x.lineWidth = 5;
-  x.stroke(p);
-  x.shadowBlur = 0;
-  x.fillStyle = '#fff';
-  x.fill(p);
-  return c;
-}
+const TAILLE_MIN = 38;
+const TAILLE_ICONE = MOBILE ? 36 : 40;
+const URL_ICONE = 'models/icone.glb';
 
 export interface Visuel {
   avion: Avion;
@@ -48,7 +29,8 @@ export interface Visuel {
 }
 
 interface VisuelInterne extends Visuel {
-  icone: Billboard;
+  /** Silhouette couchée à l'horizontale, comme posée sur la carte. */
+  icone: Model | null;
   etiquette: Label;
   texte: string;
   tangage: number;
@@ -65,15 +47,17 @@ interface VisuelInterne extends Visuel {
 export class CoucheAvions {
   readonly visuels = new Map<number, VisuelInterne>();
   readonly trainees: Trainees;
-  private icones: BillboardCollection;
+  private iconesLibres: Model[] = [];
   private etiquettes: LabelCollection;
   private lignes = new PolylineCollection();
   private aplomb: Polyline;
-  private image = dessinerIcone();
   private libres: Model[] = [];
+  private iconesEnRoute = 0;
   private nbModeles = 0;
   private reglage: ReglageModele | null = null;
   private prochainTri = 0;
+  /** Pixels réels par pixel affiché. */
+  private pixels = 1;
   choisi: string | null = null;
 
   constructor(
@@ -81,7 +65,6 @@ export class CoucheAvions {
     private flotte: Flotte,
   ) {
     this.trainees = new Trainees(scene);
-    this.icones = scene.primitives.add(new BillboardCollection({ scene }));
     this.etiquettes = scene.primitives.add(new LabelCollection({ scene }));
     scene.primitives.add(this.lignes);
     this.aplomb = this.lignes.add({
@@ -147,6 +130,22 @@ export class CoucheAvions {
     v.modele = null;
   }
 
+  private demanderIcone(v: VisuelInterne): void {
+    v.icone = this.iconesLibres.pop() ?? null;
+    if (v.icone || this.iconesEnRoute >= this.visuels.size) return;
+    this.iconesEnRoute++;
+    this.creerModele({ url: URL_ICONE, echelle: 1, correctionCap: 0, hauteurOrigine: 0 })
+      .then((m) => this.iconesLibres.push(m), (e) => console.warn('Icône illisible', e))
+      .finally(() => this.iconesEnRoute--);
+  }
+
+  private rendreIcone(v: VisuelInterne): void {
+    if (!v.icone) return;
+    v.icone.show = false;
+    this.iconesLibres.push(v.icone);
+    v.icone = null;
+  }
+
   trouver(hex: string | null): Visuel | null {
     const a = hex ? this.flotte.trouver(hex) : undefined;
     const v = a && this.visuels.get(a.id);
@@ -156,7 +155,7 @@ export class CoucheAvions {
   private creer(avion: Avion): VisuelInterne {
     return {
       avion, position: new Cartesian3(), hauteur: 0, altitude: 0, cap: 0, distance: Infinity, repere: new Matrix4(),
-      icone: this.icones.add({ position: Cartesian3.ZERO, image: this.image, show: false, disableDepthTestDistance: 400_000 }),
+      icone: null,
       etiquette: this.etiquettes.add({
         position: Cartesian3.ZERO, show: false, text: '', font: '600 26px "B612 Mono", monospace', scale: 0.5, style: LabelStyle.FILL_AND_OUTLINE,
         outlineColor: Color.fromCssColorString('#07121c').withAlpha(0.9), outlineWidth: 6, fillColor: Color.WHITE,
@@ -169,9 +168,10 @@ export class CoucheAvions {
   /** Une fois par image. `dt` en secondes. */
   avancer(dt: number, maintenant: number): void {
     const cam = this.scene.camera.positionWC;
+    this.pixels = this.scene.drawingBufferWidth / Math.max(1, this.scene.canvas.clientWidth);
     for (const [id, v] of this.visuels) {
       if (this.flotte.avions.has(id)) continue;
-      this.icones.remove(v.icone);
+      this.rendreIcone(v);
       this.etiquettes.remove(v.etiquette);
       this.rendreModele(v);
       this.trainees.retirer(id);
@@ -261,19 +261,19 @@ export class CoucheAvions {
     const hpr = new HeadingPitchRoll((v.cap - 90) * RAD, v.tangage * RAD, v.roulis * RAD);
     Transforms.eastNorthUpToFixedFrame(position, undefined, v.repere);
 
-    // L'icône pointe dans la vraie direction 3D, quel que soit l'angle de la caméra.
-    const avant = Matrix4.multiplyByPointAsVector(
-      v.repere,
-      new Cartesian3(Math.sin(v.cap * RAD), Math.cos(v.cap * RAD), Math.sin(v.tangage * RAD * 0.5)),
-      new Cartesian3(),
-    );
     const opIcone = op * (1 - v.melange);
-    v.icone.show = opIcone > 0.01;
-    if (v.icone.show) {
-      v.icone.position = position;
-      v.icone.alignedAxis = Cartesian3.normalize(avant, avant);
-      v.icone.scale = (choisi ? 0.72 : 0.5) * borner(1.15 - v.distance / 900_000, 0.7, 1);
-      v.icone.color = (choisi ? Color.WHITE : couleur(v.altitude)).withAlpha(opIcone);
+    if (!v.icone && opIcone > 0.01) this.demanderIcone(v);
+    if (v.icone) {
+      v.icone.show = opIcone > 0.01;
+      if (v.icone.show) {
+        const q = Transforms.headingPitchRollQuaternion(position, new HeadingPitchRoll((v.cap - 90) * RAD, 0, 0));
+        // Un peu au-dessus du sol, sinon le relief lointain couperait les ailes des avions au sol.
+        const leve = v.hauteur - v.solM < 300 ? v.distance * 0.004 : 0;
+        const pos = leve ? Matrix4.multiplyByPoint(v.repere, new Cartesian3(0, 0, leve), new Cartesian3()) : position;
+        Matrix4.fromTranslationQuaternionRotationScale(pos, q, new Cartesian3(1, 1, 1), v.icone.modelMatrix);
+        v.icone.minimumPixelSize = TAILLE_ICONE * (choisi ? 1.4 : 1) * this.pixels;
+        v.icone.color = (choisi ? Color.WHITE : couleur(v.altitude)).withAlpha(opIcone);
+      }
     }
 
     const m = v.modele;
@@ -289,6 +289,7 @@ export class CoucheAvions {
         if (r.hauteurOrigine) {
           Matrix4.multiplyByTranslation(m.modelMatrix, new Cartesian3(0, 0, r.hauteurOrigine), m.modelMatrix);
         }
+        m.minimumPixelSize = TAILLE_MIN * this.pixels;
         m.color = Color.WHITE.withAlpha(op * v.melange);
       }
     }
@@ -332,9 +333,11 @@ export class CoucheAvions {
   }
 
   vider(): void {
-    for (const v of this.visuels.values()) this.rendreModele(v);
+    for (const v of this.visuels.values()) {
+      this.rendreModele(v);
+      this.rendreIcone(v);
+    }
     this.visuels.clear();
-    this.icones.removeAll();
     this.etiquettes.removeAll();
     this.trainees.vider();
     this.aplomb.show = false;

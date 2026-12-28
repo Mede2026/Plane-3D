@@ -1,19 +1,23 @@
 import {
-  Cartesian3, CesiumWidget, Color, DirectionalLight, EasingFunction, ImageryLayer, Math as CMath, Matrix4,
-  Transforms, UrlTemplateImageryProvider,
+  Cartesian2, Cartesian3, CesiumWidget, Color, DirectionalLight, EasingFunction, ImageryLayer, Math as CMath, Matrix4,
+  Rectangle, Transforms, UrlTemplateImageryProvider,
 } from 'cesium';
 import { ZONE } from '../config';
+import { adoucir } from '../mouvement/angles';
+import { MOBILE } from '../appareil';
+import { couchesQuebec } from './photos-quebec';
 import { creerRelief } from './relief';
 
-export const MOBILE = matchMedia('(pointer: coarse)').matches;
+export { MOBILE };
 
 export function creerCarte(conteneur: HTMLElement): CesiumWidget {
+  // Trois couches, de la plus générale à la plus précise.
   const images = new ImageryLayer(
     new UrlTemplateImageryProvider({
       url: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/{z}/{y}/{x}.jpg',
       maximumLevel: 14,
     }),
-    { brightness: 1.12, contrast: 1.06, saturation: 0.82, gamma: 1.45 },
+    { brightness: 1.12, contrast: 1.06, saturation: 0.8, gamma: 1.5 },
   );
 
   const carte = new CesiumWidget(conteneur, {
@@ -28,11 +32,12 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   });
 
   const { scene } = carte;
+  ajouterImagesPrecises(carte);
   scene.globe.baseColor = Color.fromCssColorString('#0b1620');
   scene.globe.depthTestAgainstTerrain = true;
   scene.globe.maximumScreenSpaceError = MOBILE ? 2.6 : 1.8;
   scene.globe.tileCacheSize = MOBILE ? 80 : 200;
-  scene.globe.preloadSiblings = !MOBILE;
+  scene.globe.preloadSiblings = false;
   if (scene.sun) scene.sun.show = false;
   if (scene.moon) scene.moon.show = false;
   if (scene.skyAtmosphere) {
@@ -56,7 +61,7 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
 
   const c = scene.screenSpaceCameraController;
   c.minimumZoomDistance = 60;
-  c.maximumZoomDistance = 2_500_000;
+  c.maximumZoomDistance = 25_000_000;
   c.inertiaSpin = 0.92;
   c.inertiaZoom = 0.85;
 
@@ -64,9 +69,41 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   return carte;
 }
 
+/** Niveau de détail du relief à partir duquel les photos précises s'affichent. */
+const TERRAIN_PROCHE = 10;
+/** Hauteur de la caméra, en mètres, où les photos commencent à apparaître puis sont entières. */
+const FONDU = { debut: 48_000, plein: 28_000 };
+
+/** Photos aériennes (20 cm à 1 m par pixel), chargées seulement quand on s'approche. */
+function ajouterImagesPrecises(carte: CesiumWidget): void {
+  const usgs = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
+  // Deux rectangles qui restent du côté américain de la frontière.
+  for (const r of [[-74.7, 43.2, -71.51, 45.005], [-76.2, 43.2, -74.7, 44.3]]) {
+    carte.imageryLayers.add(
+      new ImageryLayer(new UrlTemplateImageryProvider({ url: usgs, maximumLevel: 16, rectangle: Rectangle.fromDegrees(...r) }), {
+        minimumTerrainLevel: TERRAIN_PROCHE, saturation: 0.75, gamma: 1.3,
+      }),
+    );
+  }
+  for (const c of couchesQuebec(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
+
+  // Fondu selon la hauteur de la caméra : de loin, on ne voit que l'image satellite, sans couture.
+  // Une photo absente ou en erreur laisse voir l'image satellite dessous.
+  const reglerFondu = () => {
+    const h = carte.camera.positionCartographic.height;
+    const alpha = 1 - adoucir((h - FONDU.plein) / (FONDU.debut - FONDU.plein));
+    for (let i = 1; i < carte.imageryLayers.length; i++) {
+      const c = carte.imageryLayers.get(i);
+      c.alpha = alpha;
+      c.show = alpha > 0;
+    }
+  };
+  carte.scene.preRender.addEventListener(reglerFondu);
+}
+
 const VUE = {
-  destination: Cartesian3.fromDegrees(ZONE.lon + 0.1, ZONE.lat - 0.95, 46_000),
-  orientation: { heading: CMath.toRadians(-4), pitch: CMath.toRadians(-22), roll: 0 },
+  destination: Cartesian3.fromDegrees(ZONE.lon, ZONE.lat - 0.72, 76_000),
+  orientation: { heading: 0, pitch: CMath.toRadians(-44), roll: 0 },
 };
 
 /** Vue d'ensemble de Montréal. */
@@ -109,5 +146,26 @@ function surveillerQualite(carte: CesiumWidget): void {
       carte.resolutionScale = echelle;
       lent = 0;
     }
+  });
+}
+
+/** Zoom doux pour les boutons + et −. `facteur` < 1 rapproche, > 1 éloigne. */
+export function zoomer(carte: CesiumWidget, facteur: number, poursuite: boolean): void {
+  const { scene, camera } = carte;
+  let reste = Math.log(facteur);
+  const fin = scene.preUpdate.addEventListener(() => {
+    const pas = Math.abs(reste) < 0.01 ? reste : reste * 0.18;
+    reste -= pas;
+    let distance: number;
+    if (poursuite) distance = Cartesian3.magnitude(camera.position);
+    else {
+      const centre = camera.getPickRay(new Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2));
+      const p = centre && scene.globe.pick(centre, scene);
+      distance = p ? Cartesian3.distance(p, camera.positionWC) : camera.positionCartographic.height;
+    }
+    const { minimumZoomDistance: min, maximumZoomDistance: max } = scene.screenSpaceCameraController;
+    const but = Math.min(max, Math.max(min, distance * Math.exp(pas)));
+    camera.zoomIn(distance - but);
+    if (reste === 0) fin();
   });
 }

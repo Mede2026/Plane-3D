@@ -3,17 +3,19 @@ import '@fontsource/b612/latin-700.css';
 import '@fontsource/b612-mono/latin-400.css';
 import '@fontsource/b612-mono/latin-700.css';
 import './style.css';
-import { BoundingSphere, type Cartesian2, HeadingPitchRange, Math as CMath, ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
+import { BoundingSphere, type Cartesian2, Cartesian3, Cartographic, HeadingPitchRange, Math as CMath, ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
 import { ZONE } from './config';
 import { CoucheAvions } from './carte/avions';
-import { MOBILE, creerCarte, recentrer } from './carte/carte';
+import { MOBILE, creerCarte, recentrer, zoomer } from './carte/carte';
 import { chargerGeoide } from './carte/geoide';
+import { Reperes } from './carte/reperes';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
 import { Interrogation, type Statut } from './donnees/interrogation';
 import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Echelle } from './interface/echelle';
 import { Fiche } from './interface/fiche';
+import { PanneauPhoto } from './interface/photo';
 import { brancherRecherche } from './interface/recherche';
 import { Flotte } from './mouvement/flotte';
 
@@ -58,28 +60,64 @@ async function lancer(): Promise<void> {
     couche.choisi = hex;
     couche.trainees.rafraichir();
     perduDepuis = 0;
-    if (!hex) fiche.fermer();
+    if (hex) montrerPhoto(false);
+    else fiche.fermer();
+    panneaux();
+  };
+  // Un seul panneau à la fois
+  const panneaux = () => document.body.classList.toggle('fiche-ouverte', couche.choisi !== null || !$('photo').hidden);
+  const montrerPhoto = (ouvert: boolean) => {
+    if (ouvert === !$('photo').hidden) return;
+    if (ouvert) {
+      choisir(null);
+      photo.ouvrir();
+    } else photo.fermer();
+    $('btn-photo').setAttribute('aria-pressed', String(ouvert));
+    panneaux();
   };
   const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre });
 
-  brancherRecherche(flotte, (hex) => {
+  const reperes = new Reperes(scene);
+  const allerVers = (hex: string) => {
     choisir(hex);
     const v = couche.trouver(hex);
     if (!v) return;
     scene.camera.flyToBoundingSphere(new BoundingSphere(v.position, 1), {
       duration: 1.8,
-      offset: new HeadingPitchRange(CMath.toRadians(v.cap + 25), CMath.toRadians(-22), 9_000),
+      offset: new HeadingPitchRange(CMath.toRadians(v.cap + 25), CMath.toRadians(-32), 9_000),
     });
+  };
+  brancherRecherche(flotte, allerVers);
+  const photo = new PanneauPhoto($('photo'), flotte, (l) => reperes.altitude(l), {
+    choisir: allerVers,
+    fermer: () => montrerPhoto(false),
+    placer: (actif) => (scene.canvas.style.cursor = actif ? 'crosshair' : ''),
+    lieu: (l) => {
+      poursuite.arreter();
+      const sol = Cartesian3.fromDegrees(l.lon, l.lat, reperes.altitude(l));
+      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 1.6, offset: new HeadingPitchRange(0, CMath.toRadians(-48), 26_000) });
+    },
   });
+  $('btn-photo').onclick = () => montrerPhoto(Boolean($('photo').hidden));
+  $('btn-plus').onclick = () => zoomer(carte, 0.5, poursuite.hex !== null);
+  $('btn-moins').onclick = () => zoomer(carte, 2, poursuite.hex !== null);
 
   const souris = new ScreenSpaceEventHandler(scene.canvas);
   souris.setInputAction((e: { position: Cartesian2 }) => {
+    if (photo.placement) {
+      const rayon = scene.camera.getPickRay(e.position);
+      const p = rayon && scene.globe.pick(rayon, scene);
+      if (!p) return;
+      const c = Cartographic.fromCartesian(p);
+      photo.fixer({ lat: CMath.toDegrees(c.latitude), lon: CMath.toDegrees(c.longitude) });
+      return;
+    }
     choisir(couche.viser(e.position.x, e.position.y, MOBILE ? 34 : 24));
   }, ScreenSpaceEventType.LEFT_CLICK);
   if (!MOBILE) {
     let attente = false;
     scene.canvas.addEventListener('pointermove', (e) => {
-      if (attente || e.buttons) return;
+      if (attente || e.buttons || photo.placement) return;
       attente = true;
       requestAnimationFrame(() => {
         attente = false;
@@ -88,7 +126,9 @@ async function lancer(): Promise<void> {
     });
   }
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$<HTMLDialogElement>('credits').open) choisir(null);
+    if (e.key !== 'Escape' || $<HTMLDialogElement>('credits').open) return;
+    choisir(null);
+    montrerPhoto(false);
   });
   $('btn-centre').onclick = () => {
     poursuite.arreter();
@@ -111,7 +151,7 @@ async function lancer(): Promise<void> {
     $('avis').hidden = true;
     const b = $('btn-demo');
     b.setAttribute('aria-pressed', String(demo));
-    b.textContent = demo ? 'Quitter la démo' : 'Mode démo';
+    b.textContent = demo ? 'Quitter la démo' : 'Démo';
     const faux = new Demo();
     boucle = new Interrogation(
       demo ? async () => faux.lire() : (signal) => chargerAvions(ZONE, signal),
@@ -176,9 +216,13 @@ async function lancer(): Promise<void> {
       poursuite.avancer(v, dt);
     }
     if (t > prochaineUi) {
-      prochaineUi = t + 100;
+      prochaineUi = t + 200;
       ecrireStatut();
-      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude);
+      photo.calculer();
+      photo.dessiner();
+      const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : (photo.passages[0] ?? null);
+      reperes.montrer(photo.lieu, passage);
+      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible);
       echelle.dessiner(couche.visuels.values(), couche.choisi);
     }
   });
@@ -189,7 +233,7 @@ async function lancer(): Promise<void> {
   });
 
   demarrer(new URLSearchParams(location.search).has('demo'));
-  if (import.meta.env.DEV) Object.assign(window, { plane: { carte, flotte, couche, poursuite, choisir, suivre } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {

@@ -30,6 +30,16 @@ export class Horloge {
     return this.decalage === null ? null : this.local() - this.decalage - RETARD_MS;
   }
 
+  /**
+   * Heure réelle, pour les comptes à rebours. L'horloge de l'appareil est bonne d'habitude ;
+   * si elle s'écarte trop du serveur, on se fie au serveur (dont la photo a environ 1 s).
+   */
+  reel(): number {
+    const d = this.decalage;
+    const bonne = d === null || (d > -500 && d < 6000);
+    return this.local() - (bonne ? 0 : d - 1100);
+  }
+
   vider(): void {
     this.mesures = [];
     this.decalage = null;

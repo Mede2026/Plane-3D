@@ -22,6 +22,36 @@ export interface Releve {
   monteeMs: number | null;
   /** Négatif = penché à gauche. */
   roulis: number | null;
+  /** Tout le reste de ce que l'avion transmet, pour la fiche détaillée. */
+  details: Details;
+}
+
+/** Unités de l'aviation (pieds, noeuds, degrés Celsius), telles que transmises. */
+export interface Details {
+  proprietaire: string | null;
+  annee: string | null;
+  categorie: string | null;
+  militaire: boolean;
+  transpondeur: string | null;
+  urgence: string | null;
+  altPressionPi: number | null;
+  altGpsPi: number | null;
+  altChoisiePi: number | null;
+  capChoisi: number | null;
+  calageHpa: number | null;
+  modes: string[];
+  vitesseIndiqueeKt: number | null;
+  vitesseAirKt: number | null;
+  mach: number | null;
+  capMagnetique: number | null;
+  virage: number | null;
+  ventDe: number | null;
+  ventKt: number | null;
+  tempExt: number | null;
+  source: string | null;
+  messages: number | null;
+  signalDb: number | null;
+  distanceNM: number | null;
 }
 
 export interface Lot {
