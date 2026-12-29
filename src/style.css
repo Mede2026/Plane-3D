@@ -173,7 +173,7 @@ h1 span { color: var(--or); margin-left: 2px; }
 #credits dd { color: var(--doux); font-size: 13px; }
 
 /* Téléphones et tablettes : le flou derrière les panneaux oblige Safari à refaire la carte à chaque image. */
-.mobile .verre { background: rgb(9 24 36 / 0.86); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
+.mobile .verre:not([aria-pressed='true']) { background: rgb(9 24 36 / 0.86); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
 .mobile .vignette { background: linear-gradient(rgb(4 11 18 / 0.45), transparent 16%, transparent 84%, rgb(4 11 18 / 0.55)); }
 .mobile .statut i { animation: none !important; }
 #btn-photo { white-space: nowrap; }

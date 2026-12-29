@@ -77,7 +77,7 @@ export function resumer(b: Bulletin): string {
   if (!temps.length) temps.push(b.couvert >= 0.95 ? 'couvert' : b.couvert >= 0.7 ? 'nuageux' : b.couvert > 0.3 ? 'quelques nuages' : 'dégagé');
   const kmh = (kt: number) => Math.round(kt * 1.852);
   const vent = b.ventKt === 0 ? 'vent nul' : `vent ${kmh(b.ventKt)}${b.rafalesKt ? `, rafales ${kmh(b.rafalesKt)}` : ''} km/h`;
-  const heure = new Date(b.quandMs).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' });
+  const heure = new Date(b.quandMs).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' }).replace(/\s/g, '\u00a0');
   return `${b.aeroport} · ${b.temperature === null ? '' : `${b.temperature} °C · `}${temps.join(' et ')} · ${vent} · ${heure}`;
 }
 
