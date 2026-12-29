@@ -1,6 +1,6 @@
 # Plane-3D : design approuvé (version 1)
 
-**But :** voir en 3D, en direct et sans saccade, les avions à 100 NM de Montréal.
+**But :** voir en 3D, en direct et sans saccade, les avions d'Amérique du Nord et des Antilles.
 
 | Sujet | Décision | Écarté |
 |---|---|---|

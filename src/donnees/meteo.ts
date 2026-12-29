@@ -1,4 +1,6 @@
 // Vraie météo des aéroports : bulletins METAR publics, sans compte.
+import { centreZone } from '../../supabase/functions/avions/logique';
+import { ZONE } from '../config';
 import { distanceM } from '../mouvement/trajectoire';
 
 export interface Bulletin {
@@ -80,7 +82,7 @@ export function resumer(b: Bulletin): string {
 }
 
 const PROXY: string | undefined = import.meta.env.VITE_PROXY_AVIONS;
-const ADRESSE = PROXY ? `${PROXY}?meteo=1` : import.meta.env.DEV ? '/api/meteo' : null;
+const ADRESSE = PROXY ? `${PROXY}?meteo=1` : import.meta.env.DEV ? '/api/meteo?meteo=1' : null;
 /** Secours : même bulletin, mais souvent en retard d'une heure. Montréal-Trudeau seulement. */
 const SECOURS = 'https://api.weather.gov/stations/CYUL/observations/latest';
 const PERIODE_MS = 5 * 60_000;
@@ -89,14 +91,16 @@ const AGE_MAX_MS = 3 * 3_600_000;
 
 interface MetarBrut { icaoId: string; obsTime: number; rawOb: string; lat: number; lon: number }
 
-async function charger(): Promise<Bulletin[]> {
+async function charger(zone: { lat: number; lon: number }): Promise<Bulletin[]> {
   try {
     if (!ADRESSE) throw new Error('pas de proxy');
-    const rep = await fetch(ADRESSE, { signal: AbortSignal.timeout(10_000) });
+    const rep = await fetch(`${ADRESSE}&lat=${zone.lat}&lon=${zone.lon}`, { signal: AbortSignal.timeout(10_000) });
     if (!rep.ok) throw new Error(String(rep.status));
     const liste = (await rep.json()) as MetarBrut[];
     return liste.map((m) => ({ ...lireMetar(m.rawOb.replace(/^(METAR|SPECI)\s+/, '')), aeroport: m.icaoId, lat: m.lat, lon: m.lon, quandMs: m.obsTime * 1000 }));
-  } catch {
+  } catch (e) {
+    const chezNous = centreZone(ZONE.lat, ZONE.lon);
+    if (zone.lat !== chezNous.lat || zone.lon !== chezNous.lon) throw e;
     const rep = await fetch(SECOURS, { signal: AbortSignal.timeout(10_000) });
     if (!rep.ok) throw new Error(`Météo : ${rep.status}`);
     const { properties: p } = (await rep.json()) as { properties: { rawMessage: string; timestamp: string } };
@@ -108,6 +112,7 @@ async function charger(): Promise<Bulletin[]> {
 export class SuiviMeteo {
   bulletins: Bulletin[] = [];
   private prochain = 0;
+  private zone = centreZone(ZONE.lat, ZONE.lon);
 
   constructor() {
     void this.actualiser();
@@ -115,11 +120,21 @@ export class SuiviMeteo {
     document.addEventListener('visibilitychange', () => void this.actualiser());
   }
 
+  /** Change de région : les bulletins sont redemandés tout de suite. */
+  aller(zone: { lat: number; lon: number }): void {
+    if (zone.lat === this.zone.lat && zone.lon === this.zone.lon) return;
+    this.zone = zone;
+    this.prochain = 0;
+    void this.actualiser();
+  }
+
   private async actualiser(): Promise<void> {
     if (document.hidden || Date.now() < this.prochain) return;
     this.prochain = Date.now() + PERIODE_MS;
+    const { zone } = this;
     try {
-      this.bulletins = await charger();
+      const recus = await charger(zone);
+      if (zone === this.zone) this.bulletins = recus;
     } catch (e) {
       console.warn('Météo non disponible', e);
     }

@@ -1,31 +1,60 @@
 // Logique du proxy, séparée de Supabase pour pouvoir la tester.
 
-/** Régions permises. Sans cette liste, n'importe qui pourrait épuiser la limite d'adsb.fi. */
-export const ZONES = [{ lat: 45.5, lon: -73.5, distMax: 100 }];
+/** Rayon de chaque demande, le maximum permis par adsb.fi. */
+export const RAYON_NM = 250;
+/** Amérique du Nord et Antilles. Ailleurs, le proxy refuse. */
+const LIMITES = { sud: 8, nord: 72, ouest: -170, est: -50 };
+/** Les centres sont sur une grille : deux visiteurs au même endroit partagent la même réponse. */
+const PAS = 2;
+
+/** Centre de la grille le plus proche de ce point. */
+export function centreZone(lat: number, lon: number): { lat: number; lon: number } {
+  const ranger = (v: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(v / PAS) * PAS));
+  return { lat: ranger(lat, LIMITES.sud, LIMITES.nord), lon: ranger(lon, LIMITES.ouest, LIMITES.est) };
+}
 
 const AGE_FRAIS_MS = 1800;
 const AGE_SECOURS_MS = 15_000;
 
-/** Bulletins météo (METAR) des aéroports de la région, au plus une demande par 4 minutes. */
-export const URL_METEO = 'https://aviationweather.gov/api/data/metar?ids=CYUL,CYHU,CYMX,CYQB,CYSC,KPBG,KBTV&format=json';
+/** Bulletins météo (METAR) des aéroports autour d'un point, au plus une demande par 4 minutes et par zone. */
+export const urlMeteo = (lat: number, lon: number) =>
+  `https://aviationweather.gov/api/data/metar?bbox=${lat - 2.5},${lon - 3},${lat + 2.5},${lon + 3}&format=json`;
+
+/** Seuls les champs lus par le site sont renvoyés : la réponse est bien plus légère. */
+const CHAMPS_AVION = (
+  'hex flight r t desc lat lon seen_pos alt_baro alt_geom gs track true_heading baro_rate geom_rate roll type ownOp year category dbFlags squawk ' +
+  'emergency nav_altitude_mcp nav_heading nav_qnh nav_modes ias tas mach mag_heading track_rate wd ws oat messages rssi'
+).split(' ');
+const CHAMPS_METEO = ['icaoId', 'obsTime', 'rawOb', 'lat', 'lon'];
+type Objet = Record<string, unknown>;
+const garder = (o: Objet, champs: string[]) => Object.fromEntries(champs.filter((c) => o[c] !== undefined).map((c) => [c, o[c]]));
 
 interface Demande {
   cle: string;
   url: string;
   fraisMs: number;
   secoursMs: number;
-  valide(corps: unknown): boolean;
+  /** Vérifie et allège la réponse. `null` = illisible. */
+  alleger(corps: unknown): unknown;
 }
 
 function lireDemande(q: URLSearchParams): Demande | null {
-  if (q.get('meteo') === '1') return { cle: 'meteo', url: URL_METEO, fraisMs: 240_000, secoursMs: 5_400_000, valide: Array.isArray };
   const zone = validerZone(q);
+  if (zone && q.get('meteo') === '1') {
+    return {
+      cle: `meteo:${zone.lat},${zone.lon}`, url: urlMeteo(zone.lat, zone.lon), fraisMs: 240_000, secoursMs: 5_400_000,
+      alleger: (c) => (Array.isArray(c) ? c.map((m) => garder(m, CHAMPS_METEO)) : null),
+    };
+  }
   return zone && {
     cle: `${zone.lat},${zone.lon},${zone.dist}`,
     url: `https://opendata.adsb.fi/api/v3/lat/${zone.lat}/lon/${zone.lon}/dist/${zone.dist}`,
     fraisMs: AGE_FRAIS_MS,
     secoursMs: AGE_SECOURS_MS,
-    valide: (c) => Array.isArray((c as { ac?: unknown }).ac),
+    alleger: (c) => {
+      const { now, ac } = c as { now?: unknown; ac?: unknown };
+      return Array.isArray(ac) ? { now, ac: ac.map((a) => garder(a, CHAMPS_AVION)) } : null;
+    },
   };
 }
 
@@ -39,15 +68,18 @@ export interface Outils {
 }
 
 export function validerZone(q: URLSearchParams): { lat: number; lon: number; dist: number } | null {
+  // Pages déjà ouvertes avec l'ancienne version du site : elles demandent toujours Montréal.
+  const ancienne = q.get('lat') === '45.5' && q.get('lon') === '-73.5';
+  if (ancienne || (q.get('meteo') === '1' && !q.has('lat'))) return { ...centreZone(45.5, -73.5), dist: RAYON_NM };
   const lire = (nom: string) => {
     const t = q.get(nom);
     return t && /^-?\d{1,3}(\.\d{1,4})?$/.test(t) ? Number(t) : NaN;
   };
-  const [lat, lon, dist] = [lire('lat'), lire('lon'), lire('dist')];
-  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && dist >= 1 && dist <= 250)) return null;
-  const permise = ZONES.find((z) => z.lat === lat && z.lon === lon && dist <= z.distMax);
-  // Toujours la même distance : une seule entrée en cache par zone.
-  return permise ? { lat, lon, dist: permise.distMax } : null;
+  const [lat, lon] = [lire('lat'), lire('lon')];
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  // Seuls les points de la grille sont permis : une adresse au hasard ne peut pas épuiser la limite d'adsb.fi.
+  const c = centreZone(lat, lon);
+  return c.lat === lat && c.lon === lon ? { lat, lon, dist: RAYON_NM } : null;
 }
 
 export async function repondre(req: Request, o: Outils): Promise<Response> {
@@ -88,14 +120,15 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
     }
     try {
       const rep = await o.appeler(d.url);
-      if (rep.status === 429 && d.cle !== 'meteo') {
+      if (rep.status === 429 && !d.cle.startsWith('meteo')) {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);
         await o.bloquer(s * 1000);
         return secours ? succes(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
       }
       if (!rep.ok) throw new Error(`${d.url} : ${rep.status}`);
-      const corps = await rep.text();
-      if (!d.valide(JSON.parse(corps))) throw new Error('Réponse inattendue');
+      const utile = d.alleger(await rep.json());
+      if (!utile) throw new Error('Réponse inattendue');
+      const corps = JSON.stringify(utile);
       await o.enregistrer(d.cle, corps);
       return succes(corps);
     } catch (e) {

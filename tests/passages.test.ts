@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { choisirTrajet } from '../src/donnees/infos';
 import { SANS_DETAILS } from '../src/donnees/source';
 import type { Releve } from '../src/donnees/types';
-import { prevoir } from '../src/mouvement/passages';
+import { prevoir, situer } from '../src/mouvement/passages';
 
 const ICI = { lat: 45.5, lon: -73.5 };
 const M_LAT = 111_195;
@@ -52,5 +52,15 @@ describe('choix du trajet', () => {
     const ici = { lat: 45.4, lon: -73.84 };
     expect(choisirTrajet(t, { ...ici, monteeMs: -4 })).toBeNull();
     expect(choisirTrajet(t, { ...ici, monteeMs: 8 })?.a.code).toBe('LGA');
+  });
+});
+
+describe('situer', () => {
+  it('donne la distance et le côté où se trouve l’avion maintenant', () => {
+    const moi = { lat: 45.5, lon: -73.5 };
+    const nord = situer(moi, { lat: 45.6, lon: -73.5 });
+    expect(nord.distanceM / 1000).toBeCloseTo(11.1, 1);
+    expect(nord.directionDeg).toBeCloseTo(0);
+    expect(situer(moi, { lat: 45.5, lon: -73.6 }).directionDeg).toBeCloseTo(270);
   });
 });

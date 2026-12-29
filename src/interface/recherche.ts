@@ -1,3 +1,4 @@
+import { type Endroit, chercherLieux } from '../donnees/lieux';
 import type { Flotte } from '../mouvement/flotte';
 
 /** Avions affichés dont l'indicatif contient le texte ; ceux qui commencent par lui d'abord. */
@@ -13,34 +14,34 @@ export function chercher(flotte: Flotte, texte: string): { hex: string; indicati
     .slice(0, 8);
 }
 
-export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void): void {
+export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void, aller: (l: Endroit) => void): void {
   const champ = document.querySelector<HTMLInputElement>('#recherche')!;
   const liste = document.querySelector<HTMLUListElement>('#resultats')!;
   const boite = champ.closest<HTMLElement>('.recherche')!;
 
   const fermer = () => (liste.hidden = true);
-  const prendre = (hex: string) => {
+  const prendre = (action: () => void) => {
     champ.value = '';
     fermer();
     champ.blur();
-    choisir(hex);
+    action();
   };
   const afficher = () => {
-    const res = chercher(flotte, champ.value);
-    liste.hidden = !champ.value.trim();
-    liste.replaceChildren(
-      ...res.map((a) => {
+    const ligne = (nom: string, detail: string, action: () => void) => {
         const li = document.createElement('li');
-        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: a.indicatif });
-        b.append(Object.assign(document.createElement('small'), { textContent: a.type ?? '' }));
-        b.onclick = () => prendre(a.hex);
+        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: nom });
+        b.append(Object.assign(document.createElement('small'), { textContent: detail }));
+        b.onclick = () => prendre(action);
         li.append(b);
         return li;
-      }),
-    );
-    if (!res.length) {
+    };
+    const lieux = chercherLieux(champ.value).map((l) => ligne(l.nom, `${l.code} · ${l.pays}`, () => aller(l)));
+    const avions = chercher(flotte, champ.value).map((a) => ligne(a.indicatif, a.type ?? '', () => choisir(a.hex)));
+    liste.hidden = false;
+    liste.replaceChildren(...lieux, ...avions);
+    if (!lieux.length && !avions.length) {
       const li = document.createElement('li');
-      li.append(Object.assign(document.createElement('p'), { textContent: 'Aucun avion affiché avec cet indicatif.' }));
+      li.append(Object.assign(document.createElement('p'), { textContent: 'Aucune ville ni avion affiché avec ce nom.' }));
       liste.append(li);
     }
   };

@@ -27,6 +27,13 @@ export interface Passage {
   enVirage: boolean;
 }
 
+/** Distance au sol (m) et direction (0 = nord) d'un avion vu du photographe. */
+export function situer(lieu: Lieu, avion: Lieu): { distanceM: number; directionDeg: number } {
+  const x = ecart(lieu.lon, avion.lon) * M_PAR_DEG * Math.cos(lieu.lat * RAD);
+  const y = (avion.lat - lieu.lat) * M_PAR_DEG;
+  return { distanceM: Math.hypot(x, y), directionDeg: normaliser(Math.atan2(x, y) / RAD) };
+}
+
 /** Au-delà, trop d'avions changent de cap pour que l'heure soit utile. */
 export const HORIZON_S = 10 * 60;
 const DISTANCE_MAX = 16_000;

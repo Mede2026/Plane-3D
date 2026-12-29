@@ -122,6 +122,12 @@ h1 span { color: var(--or); margin-left: 2px; }
 .passage .nom { font: 400 12px var(--chiffres); color: var(--doux); }
 .passage .rebours { font: 700 25px/1.15 var(--chiffres); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .passage .quand { font-size: 12px; }
+.arrivee { margin-top: 9px; font-size: 12px; color: var(--ciel); }
+.arrivee:empty { display: none; }
+.fiche .voir-trajet { width: 100%; margin-top: 8px; }
+.fiche .voir-trajet[hidden] { display: none; }
+.ou { margin-top: 10px; font-size: 12.5px; }
+.fiche .voir { width: 100%; margin-top: 8px; min-height: 42px; }
 .passage.bientot { background: var(--or); color: #2a1c00; }
 .passage.bientot .nom { color: inherit; }
 .suite { list-style: none; margin-top: 10px; border-top: 1px solid var(--bord); padding-top: 4px; }

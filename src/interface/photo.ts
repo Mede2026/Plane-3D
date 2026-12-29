@@ -1,5 +1,5 @@
 import type { Flotte } from '../mouvement/flotte';
-import { type Lieu, type Passage, prevoir } from '../mouvement/passages';
+import { type Lieu, type Passage, prevoir, situer } from '../mouvement/passages';
 
 const CLE = 'plane3d.lieu';
 const POINTS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
@@ -27,7 +27,7 @@ export class PanneauPhoto {
     private el: HTMLElement,
     private flotte: Flotte,
     private altitude: (l: Lieu) => number,
-    private actions: { choisir: (hex: string) => void; fermer: () => void; placer: (actif: boolean) => void; lieu: (l: Lieu) => void },
+    private actions: { choisir: (hex: string) => void; fermer: () => void; placer: (actif: boolean) => void; lieu: (l: Lieu) => void; voir: () => void },
   ) {
     try {
       const l = JSON.parse(localStorage.getItem(CLE) ?? 'null');
@@ -115,6 +115,12 @@ export class PanneauPhoto {
     return this.passages.find((p) => p.releve.hex === hex) ?? null;
   }
 
+  /** Le prochain passage, celui affiché en grand. */
+  get prochain(): Passage | null {
+    const maintenant = this.flotte.horloge.reel();
+    return this.passages.find((x) => x.quandMs - maintenant > -3000) ?? null;
+  }
+
   dessiner(): void {
     if (this.el.hidden) return;
     const maintenant = this.flotte.horloge.reel();
@@ -131,13 +137,17 @@ export class PanneauPhoto {
     if (!this.corps.querySelector('.passage')) {
       this.corps.innerHTML = `
         <button type="button" class="passage"><span class="nom"></span><b class="rebours"></b><span class="quand"></span></button>
+        <p class="ou"></p>
+        <button type="button" class="bouton plein voir">Voir où il est</button>
         <dl class="mesures"><div><dt>Regarde vers</dt><dd data-p="dir"></dd></div><div><dt>Hauteur</dt><dd data-p="haut"></dd></div>
           <div><dt>Distance</dt><dd data-p="dist"></dd></div><div><dt>Précision</dt><dd data-p="marge"></dd></div></dl>
         <ul class="suite"></ul>`;
-      this.corps.addEventListener('click', (e) => {
+      this.corps.querySelector<HTMLButtonElement>('.voir')!.onclick = () => this.actions.voir();
+      this.corps.querySelector<HTMLElement>('.passage')!.title = 'Ouvrir la fiche de l’avion';
+      this.corps.onclick = (e) => {
         const hex = (e.target as Element).closest<HTMLElement>('[data-hex]')?.dataset.hex;
         if (hex) this.actions.choisir(hex);
-      });
+      };
     }
     const q = (s: string) => this.corps.querySelector<HTMLElement>(s)!;
     const nom = (x: Passage) => x.releve.indicatif ?? x.releve.immatriculation ?? x.releve.hex;
@@ -146,6 +156,9 @@ export class PanneauPhoto {
     q('.nom').textContent = [nom(p), p.releve.type].filter(Boolean).join(' · ');
     q('.rebours').textContent = rebours(p.quandMs - maintenant);
     q('.quand').textContent = `${jour.format(p.quandMs)} à ${heureExacte(p.quandMs)}`;
+    const etat = this.flotte.trouver(p.releve.hex)?.etat ?? p.releve;
+    const ou = situer(this.lieu, etat);
+    q('.ou').textContent = `En ce moment : à ${nb.format(ou.distanceM / 1000)} km de toi, côté ${POINTS[Math.round(ou.directionDeg / 45) % 8]}`;
     q('[data-p=dir]').textContent = `${POINTS[Math.round(p.directionDeg / 45) % 8]} (${Math.round(p.directionDeg)}°)`;
     q('[data-p=haut]').textContent = p.hauteurDeg > 75 ? `${Math.round(p.hauteurDeg)}°, au-dessus` : `${Math.round(p.hauteurDeg)}°`;
     q('[data-p=dist]').textContent = `${nb.format(p.distanceM / 1000)} km`;

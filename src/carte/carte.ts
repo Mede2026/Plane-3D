@@ -1,11 +1,12 @@
 import {
-  Cartesian2, Cartesian3, CesiumWidget, Color, DirectionalLight, EasingFunction, ImageryLayer, Math as CMath, Matrix4,
-  Rectangle, Transforms, UrlTemplateImageryProvider,
+  Cartesian2, Cartesian3, Cartographic, CesiumWidget, Color, DirectionalLight, EasingFunction, ImageryLayer, Math as CMath, Matrix4,
+  Transforms, UrlTemplateImageryProvider,
 } from 'cesium';
 import { ZONE } from '../config';
 import { adoucir } from '../mouvement/angles';
 import { MOBILE } from '../appareil';
 import { couchesQuebec } from './photos-quebec';
+import { couchesUsa } from './photos-usa';
 import { creerRelief } from './relief';
 
 export { MOBILE };
@@ -54,10 +55,15 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   scene.fog.visualDensityScalar = 0.42;
   scene.fog.minimumBrightness = 0.08;
 
-  // Lumière fixe de fin d'après-midi : le vrai cycle jour/nuit est prévu pour la version 2.
-  const repere = Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(ZONE.lon, ZONE.lat));
-  const direction = Matrix4.multiplyByPointAsVector(repere, new Cartesian3(0.6, 0.45, -0.66), new Cartesian3());
-  scene.light = new DirectionalLight({ direction: Cartesian3.normalize(direction, direction), intensity: 2.6 });
+  // Lumière de fin d'après-midi, la même partout : elle suit la région regardée.
+  const lumiere = new DirectionalLight({ direction: Cartesian3.UNIT_X, intensity: 2.6 });
+  scene.light = lumiere;
+  const repere = new Matrix4();
+  scene.preRender.addEventListener(() => {
+    Transforms.eastNorthUpToFixedFrame(scene.camera.positionWC, undefined, repere);
+    const d = Matrix4.multiplyByPointAsVector(repere, new Cartesian3(0.6, 0.45, -0.66), new Cartesian3());
+    lumiere.direction = Cartesian3.normalize(d, d);
+  });
 
   const c = scene.screenSpaceCameraController;
   c.minimumZoomDistance = 60;
@@ -76,15 +82,7 @@ const FONDU = { debut: 48_000, plein: 28_000 };
 
 /** Photos aériennes (20 cm à 1 m par pixel), chargées seulement quand on s'approche. */
 function ajouterImagesPrecises(carte: CesiumWidget): void {
-  const usgs = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
-  // Deux rectangles qui restent du côté américain de la frontière.
-  for (const r of [[-74.7, 43.2, -71.51, 45.005], [-76.2, 43.2, -74.7, 44.3]]) {
-    carte.imageryLayers.add(
-      new ImageryLayer(new UrlTemplateImageryProvider({ url: usgs, maximumLevel: 16, rectangle: Rectangle.fromDegrees(...r) }), {
-        minimumTerrainLevel: TERRAIN_PROCHE, saturation: 0.75, gamma: 1.3,
-      }),
-    );
-  }
+  for (const c of couchesUsa(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
   for (const c of couchesQuebec(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
 
   // Fondu selon la hauteur de la caméra : de loin, on ne voit que l'image satellite, sans couture.
@@ -101,10 +99,26 @@ function ajouterImagesPrecises(carte: CesiumWidget): void {
   carte.scene.preRender.addEventListener(reglerFondu);
 }
 
-const VUE = {
-  destination: Cartesian3.fromDegrees(ZONE.lon, ZONE.lat - 0.72, 76_000),
-  orientation: { heading: 0, pitch: CMath.toRadians(-44), roll: 0 },
-};
+/** Vole vers une ville et la montre d'en haut, légèrement inclinée. */
+export function allerA(carte: CesiumWidget, lat: number, lon: number, duration = 2.6): void {
+  const calme = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  carte.camera.flyTo({
+    destination: Cartesian3.fromDegrees(lon, lat - 0.72, 76_000),
+    orientation: { heading: 0, pitch: CMath.toRadians(-44), roll: 0 },
+    duration: calme ? 0 : duration,
+    easingFunction: EasingFunction.CUBIC_OUT,
+  });
+}
+
+/** Le point regardé, en degrés. Vers l'horizon, c'est l'endroit sous la caméra. */
+export function regarde(carte: CesiumWidget): { lat: number; lon: number } {
+  const { camera, scene } = carte;
+  const cam = camera.positionCartographic;
+  const p = camera.pickEllipsoid(new Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2));
+  const loin = p && Cartesian3.distance(p, camera.positionWC) > Math.max(300_000, cam.height * 2.5);
+  const c = p && !loin ? Cartographic.fromCartesian(p) : cam;
+  return { lat: CMath.toDegrees(c.latitude), lon: CMath.toDegrees(c.longitude) };
+}
 
 /** Vue d'ensemble de Montréal. */
 export function recentrer(carte: CesiumWidget, arrivee = false): void {
@@ -115,8 +129,7 @@ export function recentrer(carte: CesiumWidget, arrivee = false): void {
       orientation: { heading: 0, pitch: CMath.toRadians(-48), roll: 0 },
     });
   }
-  const calme = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  cam.flyTo({ ...VUE, duration: calme ? 0 : arrivee ? 4.2 : 1.8, easingFunction: EasingFunction.CUBIC_OUT });
+  allerA(carte, ZONE.lat, ZONE.lon, arrivee ? 4.2 : 1.8);
 }
 
 /** Garde une image fluide : baisse la netteté si l'appareil n'arrive pas à suivre. */

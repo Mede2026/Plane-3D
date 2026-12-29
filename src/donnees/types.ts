@@ -53,7 +53,6 @@ export interface Details {
   source: string | null;
   messages: number | null;
   signalDb: number | null;
-  distanceNM: number | null;
 }
 
 export interface Lot {

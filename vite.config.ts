@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { type Plugin, defineConfig } from 'vite';
-import { URL_METEO } from './supabase/functions/avions/logique.ts';
+import { urlMeteo } from './supabase/functions/avions/logique.ts';
 
 const CESIUM = join(import.meta.dirname, 'node_modules/cesium/Build/Cesium');
 const DOSSIERS = ['Workers', 'ThirdParty', 'Assets'];
@@ -46,7 +46,11 @@ export default defineConfig(({ command }) => ({
   server: {
     proxy: {
       // adsb.fi n'autorise pas les autres sites à lire ses données (CORS) : Vite fait le relais.
-      '/api/meteo': { target: 'https://aviationweather.gov', changeOrigin: true, rewrite: () => new URL(URL_METEO).pathname + new URL(URL_METEO).search },
+      '/api/meteo': { target: 'https://aviationweather.gov', changeOrigin: true, rewrite: (p) => {
+        const q = new URL(p, 'http://x').searchParams;
+        const u = new URL(urlMeteo(Number(q.get('lat')), Number(q.get('lon'))));
+        return u.pathname + u.search;
+      } },
       '/api/adsb': { target: 'https://opendata.adsb.fi', changeOrigin: true, rewrite: (p) => p.replace('/api/adsb', '/api') },
     },
   },

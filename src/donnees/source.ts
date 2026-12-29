@@ -66,7 +66,7 @@ export const SANS_DETAILS: Details = {
   proprietaire: null, annee: null, categorie: null, militaire: false, transpondeur: null, urgence: null,
   altPressionPi: null, altGpsPi: null, altChoisiePi: null, capChoisi: null, calageHpa: null, modes: [],
   vitesseIndiqueeKt: null, vitesseAirKt: null, mach: null, capMagnetique: null, virage: null, ventDe: null,
-  ventKt: null, tempExt: null, source: null, messages: null, signalDb: null, distanceNM: null,
+  ventKt: null, tempExt: null, source: null, messages: null, signalDb: null,
 };
 
 const nombre = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -129,7 +129,6 @@ export function lireReponse(brut: ReponseBrute): Lot {
         source: texte(a.type),
         messages: nombre(a.messages),
         signalDb: nombre(a.rssi),
-        distanceNM: nombre(a.dst),
       },
     });
   }
@@ -141,7 +140,7 @@ const PROXY_EN_LIGNE: string | undefined = import.meta.env?.VITE_PROXY_AVIONS;
 export const sourceDisponible = Boolean(import.meta.env?.DEV || PROXY_EN_LIGNE);
 
 function adresse({ lat, lon, rayonNM }: Zone): string {
-  if (PROXY_EN_LIGNE) return `${PROXY_EN_LIGNE}?lat=${lat}&lon=${lon}&dist=${rayonNM}`;
+  if (PROXY_EN_LIGNE) return `${PROXY_EN_LIGNE}?lat=${lat}&lon=${lon}`;
   return `/api/adsb/v3/lat/${lat}/lon/${lon}/dist/${rayonNM}`;
 }
 

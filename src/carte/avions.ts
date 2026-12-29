@@ -1,5 +1,5 @@
 import {
-  Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRoll, type Label,
+  type Billboard, Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRoll, type Label,
   LabelCollection, LabelStyle, Material, Matrix4, Model, type Polyline, PolylineCollection, type Scene,
   SceneTransforms, Transforms, VerticalOrigin,
 } from 'cesium';
@@ -8,6 +8,7 @@ import type { Avion, Flotte } from '../mouvement/flotte';
 import { Phases } from '../mouvement/phases';
 import { MOBILE } from './carte';
 import { couleur } from './couleurs';
+import { Icones } from './icones';
 import { Animateur } from './animateur';
 import { CATALOGUE, type ChoixModele, type FicheModele, choisirModele } from './modeles';
 import { Trainees } from './trainees';
@@ -21,7 +22,10 @@ const LOIN = 4_000;
 const TAILLE_MIN = 38;
 const UN = new Cartesian3(1, 1, 1);
 const TAILLE_ICONE = MOBILE ? 36 : 40;
-const URL_ICONE = 'icone';
+/** De très loin, les icônes rapetissent pour ne pas s'empiler. */
+const tailleIcone = (distance: number) => TAILLE_ICONE * borner((160_000 / Math.max(1, distance)) ** 0.45, 0.3, 1);
+/** Nombre de traînées dessinées, pour les avions les plus proches. */
+const TRAINEES_MAX = MOBILE ? 60 : 180;
 
 interface Pion {
   url: string;
@@ -50,7 +54,9 @@ export interface Visuel {
 
 interface VisuelInterne extends Visuel {
   /** Silhouette couchée à l'horizontale, comme posée sur la carte. */
-  icone: Model | null;
+  icone: Billboard;
+  /** Assez proche pour avoir une traînée. */
+  trace: boolean;
   etiquette: Label;
   texte: string;
   solVu: number;
@@ -67,20 +73,21 @@ interface VisuelInterne extends Visuel {
 export class CoucheAvions {
   readonly visuels = new Map<number, VisuelInterne>();
   readonly trainees: Trainees;
-  private iconesLibres: Model[] = [];
+  private icones: Icones;
   private etiquettes: LabelCollection;
   private lignes = new PolylineCollection();
   private aplomb: Polyline;
   private libres: Pion[] = [];
   private enRoute = new Set<string>();
   private echecs = new Map<string, number>();
-  private iconesEnRoute = 0;
   private prochainTri = 0;
   /** Pixels réels par pixel affiché. */
   private pixels = 1;
   choisi: string | null = null;
   /** Avion suivi par la caméra : le seul en modèle détaillé. */
   suivi: string | null = null;
+  /** Avion déjà nommé par le panneau photo. */
+  annonce: string | null = null;
   /** 0 = jour, 1 = nuit. */
   nuit = 0;
 
@@ -89,6 +96,7 @@ export class CoucheAvions {
     private flotte: Flotte,
   ) {
     this.trainees = new Trainees(scene);
+    this.icones = new Icones(scene);
     this.etiquettes = scene.primitives.add(new LabelCollection({ scene }));
     scene.primitives.add(this.lignes);
     this.aplomb = this.lignes.add({
@@ -158,22 +166,6 @@ export class CoucheAvions {
     v.pion = nouveau;
   }
 
-  private demanderIcone(v: VisuelInterne): void {
-    v.icone = this.iconesLibres.pop() ?? null;
-    if (v.icone || this.iconesEnRoute >= this.visuels.size) return;
-    this.iconesEnRoute++;
-    this.creerModele(URL_ICONE)
-      .then((m) => this.iconesLibres.push(m), (e) => console.warn('Icône illisible', e))
-      .finally(() => this.iconesEnRoute--);
-  }
-
-  private rendreIcone(v: VisuelInterne): void {
-    if (!v.icone) return;
-    v.icone.show = false;
-    this.iconesLibres.push(v.icone);
-    v.icone = null;
-  }
-
   trouver(hex: string | null): Visuel | null {
     const a = hex ? this.flotte.trouver(hex) : undefined;
     const v = a && this.visuels.get(a.id);
@@ -187,7 +179,7 @@ export class CoucheAvions {
     return {
       choix, type: r.type, phases: new Phases(fiche.rayonRoue, fiche.demarrageS), matrice: new Matrix4(), attente: null,
       avion, position: new Cartesian3(), hauteur: 0, altitude: 0, cap: 0, distance: Infinity, repere: new Matrix4(),
-      icone: null,
+      icone: this.icones.creer(), trace: false,
       etiquette: this.etiquettes.add({
         position: Cartesian3.ZERO, show: false, text: '', font: '600 26px "B612 Mono", monospace', scale: 0.5, style: LabelStyle.FILL_AND_OUTLINE,
         outlineColor: Color.fromCssColorString('#07121c').withAlpha(0.9), outlineWidth: 6, fillColor: Color.WHITE,
@@ -203,7 +195,7 @@ export class CoucheAvions {
     this.pixels = this.scene.drawingBufferWidth / Math.max(1, this.scene.canvas.clientWidth);
     for (const [id, v] of this.visuels) {
       if (this.flotte.avions.has(id)) continue;
-      this.rendreIcone(v);
+      this.icones.retirer(v.icone);
       this.etiquettes.remove(v.etiquette);
       this.rendreTout(v);
       this.trainees.retirer(id);
@@ -219,6 +211,7 @@ export class CoucheAvions {
       this.prochainTri = maintenant + 300;
       this.trier();
     }
+    this.icones.preparer(this.scene.camera);
     for (const v of this.visuels.values()) if (!v.neuf) this.dessiner(v, dt);
     this.trainees.choisi = this.trouver(this.choisi)?.avion.id ?? null;
     this.trainees.avancer(maintenant, this.positionsTraces());
@@ -226,7 +219,7 @@ export class CoucheAvions {
   }
 
   private *positionsTraces(): Generator<[number, Cartesian3, number]> {
-    for (const v of this.visuels.values()) if (v.avion.opacite > 0.3) yield [v.avion.id, v.position, v.altitude];
+    for (const v of this.visuels.values()) if (v.trace && v.avion.opacite > 0.3) yield [v.avion.id, v.position, v.altitude];
   }
 
   private rendreTout(v: VisuelInterne): void {
@@ -272,6 +265,7 @@ export class CoucheAvions {
   /** Choisit les modèles 3D (les plus proches) et les étiquettes qui ne se chevauchent pas. */
   private trier(): void {
     const tous = [...this.visuels.values()].filter((v) => !v.neuf).sort((a, b) => a.distance - b.distance);
+    tous.forEach((v, i) => (v.trace = v.avion.hex === this.choisi || (i < TRAINEES_MAX && v.distance < 500_000)));
     let n = 0;
     for (const v of tous) {
       const choisi = v.avion.hex === this.choisi;
@@ -288,7 +282,7 @@ export class CoucheAvions {
     const placees = tous.sort((a, b) => Number(b.avion.hex === this.choisi) - Number(a.avion.hex === this.choisi));
     for (const v of placees) {
       // Inutile d'écrire son nom sur l'avion qu'on regarde de près.
-      const nomme = v.distance < (MOBILE ? 170_000 : 210_000) && !(v.avion.hex === this.suivi && v.distance < 900);
+      const nomme = v.avion.hex !== this.annonce && v.distance < (MOBILE ? 170_000 : 210_000) && !(v.avion.hex === this.suivi && v.distance < 900);
       const p = nomme ? this.ecran(v) : null;
       const texte = v.avion.etat?.releve.indicatif ?? '';
       const libre = p && texte && !boites.some(([x, y]) => Math.abs(x - p.x) < 72 && Math.abs(y - p.y) < 34);
@@ -312,19 +306,10 @@ export class CoucheAvions {
     Transforms.eastNorthUpToFixedFrame(position, undefined, v.repere);
 
     const opIcone = op * (1 - v.melange);
-    if (!v.icone && opIcone > 0.01) this.demanderIcone(v);
-    if (v.icone) {
-      v.icone.show = opIcone > 0.01;
-      if (v.icone.show) {
-        const q = Transforms.headingPitchRollQuaternion(position, new HeadingPitchRoll((v.cap - 90) * RAD, 0, 0));
-        // Un peu au-dessus du sol, sinon le relief lointain couperait les ailes des avions au sol.
-        const leve = v.hauteur - v.solM < 300 ? v.distance * 0.004 : 0;
-        const pos = leve ? Matrix4.multiplyByPoint(v.repere, new Cartesian3(0, 0, leve), new Cartesian3()) : position;
-        Matrix4.fromTranslationQuaternionRotationScale(pos, q, new Cartesian3(1, 1, 1), v.icone.modelMatrix);
-        v.icone.minimumPixelSize = TAILLE_ICONE * (choisi ? 1.4 : 1) * this.pixels;
-        v.icone.color = (choisi ? Color.WHITE : couleur(v.altitude)).withAlpha(opIcone);
-      }
-    }
+    // De loin, les avions stationnés s'empilent sur l'aéroport : plus petits, ils laissent voir ceux qui volent.
+    const gare = avion.etat!.sol >= 1 && v.distance > 25_000;
+    const teinte = (choisi ? Color.WHITE : couleur(v.altitude)).withAlpha(opIcone);
+    this.icones.placer(v.icone, this.scene.camera, v.repere, position, v.cap, tailleIcone(v.distance) * (choisi ? 1.4 : gare ? 0.6 : 1), teinte);
 
     Matrix4.fromTranslationQuaternionRotationScale(position, Transforms.headingPitchRollQuaternion(position, hpr), UN, v.matrice);
     if (v.pion) this.poserModele(v.pion, v, op * v.melange);
@@ -333,7 +318,8 @@ export class CoucheAvions {
       v.etiquette.position = position;
       v.etiquette.fillColor = Color.WHITE.withAlpha(op * (choisi ? 1 : 0.86));
     }
-    this.trainees.noter(avion.id, position, v.altitude, op);
+    if (!v.trace) this.trainees.retirer(avion.id);
+    else this.trainees.noter(avion.id, position, v.altitude, op);
   }
 
   private poserModele({ modele, animateur }: Pion, v: VisuelInterne, opacite: number): void {
@@ -359,13 +345,21 @@ export class CoucheAvions {
     return SceneTransforms.worldToWindowCoordinates(this.scene, v.position) ?? null;
   }
 
+  /** Vrai si l'icône ou le modèle de cet avion est à l'écran. */
+  aLEcran(hex: string): boolean {
+    const v = this.trouver(hex) as VisuelInterne | null;
+    const p = v && (v.icone.show || v.melange > 0.5) ? this.ecran(v) : null;
+    const { clientWidth: l, clientHeight: h } = this.scene.canvas;
+    return Boolean(p && p.x > 0 && p.y > 0 && p.x < l && p.y < h);
+  }
+
   /** Avion le plus proche du doigt ou de la souris. */
   viser(x: number, y: number, rayon: number): string | null {
     let meilleur: string | null = null;
     let min = Infinity;
     const vue = this.scene.canvas.clientHeight;
     for (const v of this.visuels.values()) {
-      if (v.neuf || v.avion.opacite < 0.3 || v.distance > 900_000) continue;
+      if (v.neuf || v.avion.opacite < 0.3 || !v.icone.show && v.melange < 0.5) continue;
       const p = this.ecran(v);
       if (!p) continue;
       const demiTaille = ((18 / v.distance) * vue) / 1.15;
@@ -381,7 +375,7 @@ export class CoucheAvions {
   vider(): void {
     for (const v of this.visuels.values()) {
       this.rendreTout(v);
-      this.rendreIcone(v);
+      this.icones.retirer(v.icone);
     }
     this.visuels.clear();
     this.etiquettes.removeAll();

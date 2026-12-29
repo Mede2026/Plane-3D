@@ -1,5 +1,6 @@
+import { LIEUX, chercherLieux } from '../src/donnees/lieux';
 import { describe, expect, it, vi } from 'vitest';
-import { type Outils, repondre } from '../supabase/functions/avions/logique';
+import { type Outils, centreZone, repondre } from '../supabase/functions/avions/logique';
 
 const SITE = 'https://exemple.github.io';
 /** Imite la base : même cache et même verrou que la migration SQL. */
@@ -19,7 +20,7 @@ function banc(reponse: () => Response) {
     async dormir(ms) { b.t += ms; },
     origines: [SITE],
   };
-  const demander = (q = 'lat=45.5&lon=-73.5&dist=100', init: RequestInit = { headers: { origin: SITE } }) =>
+  const demander = (q = 'lat=46&lon=-74', init: RequestInit = { headers: { origin: SITE } }) =>
     repondre(new Request(`https://x.supabase.co/functions/v1/avions?${q}`, init), outils);
   return { b, demander };
 }
@@ -40,7 +41,7 @@ describe('proxy Supabase', () => {
     const { b, demander } = banc(bonne);
     expect((await demander(undefined, { headers: { origin: 'https://autre.com' } })).status).toBe(403);
     expect((await demander(undefined, { method: 'POST', headers: { origin: SITE } })).status).toBe(405);
-    for (const q of ['', 'lat=45.5&lon=-73.5&dist=251', 'lat=10&lon=10&dist=100', 'lat=45.5/../&lon=-73.5&dist=1', 'lat=NaN&lon=-73.5&dist=1']) {
+    for (const q of ['', 'lat=45.7&lon=-73.5', 'lat=46&lon=10', 'lat=46/../&lon=-74', 'lat=NaN&lon=-74']) {
       expect((await demander(q)).status).toBe(400);
     }
     expect(b.appels).toHaveLength(0);
@@ -48,7 +49,7 @@ describe('proxy Supabase', () => {
   it('donne la météo, sans la redemander avant 4 minutes', async () => {
     const { b, demander } = banc(() => new Response('[{"icaoId":"CYUL"}]'));
     for (let n = 0; n < 7; n++) {
-      expect(await (await demander('meteo=1')).json()).toEqual([{ icaoId: 'CYUL' }]);
+      expect(await (await demander('meteo=1&lat=46&lon=-74')).json()).toEqual([{ icaoId: 'CYUL' }]);
       b.t += 60_000;
     }
     expect(b.appels).toHaveLength(2);
@@ -69,5 +70,27 @@ describe('proxy Supabase', () => {
     const { b, demander } = banc(() => new Response('<html>'));
     expect((await demander()).status).toBe(502);
     expect(b.corps).toBeNull();
+  });
+  it('répond encore aux pages ouvertes avant la mise à jour', async () => {
+    for (const q of ['lat=45.5&lon=-73.5&dist=100', 'meteo=1']) {
+      const { demander } = banc(() => new Response(q === 'meteo=1' ? '[]' : '{"now":1,"ac":[]}'));
+      expect((await demander(q)).status).toBe(200);
+    }
+  });
+  it('envoie seulement les champs utiles', async () => {
+    const { demander } = banc(() => new Response('{"now":1,"ac":[{"hex":"abc","lat":1,"nic":8,"sil":3}],"msg":"x"}'));
+    expect(await (await demander()).json()).toEqual({ now: 1, ac: [{ hex: 'abc', lat: 1 }] });
+  });
+  it('chaque ville proposée est dans une zone permise et proche de son centre', async () => {
+    for (const l of LIEUX) {
+      const c = centreZone(l.lat, l.lon);
+      expect(Math.abs(c.lat - l.lat) <= 1 && Math.abs(c.lon - l.lon) <= 1, l.nom).toBe(true);
+      const { b, demander } = banc(bonne);
+      expect((await demander(`lat=${c.lat}&lon=${c.lon}`)).status).toBe(200);
+      expect(b.appels).toHaveLength(1);
+    }
+    expect(chercherLieux('mont').map((l) => l.nom)).toEqual(['Montréal', 'Monterrey', 'Montego Bay'].filter((n) => n.startsWith('Mont')));
+    expect(chercherLieux('saint domingue')[0].code).toBe('SDQ');
+    expect(chercherLieux('mexique')).toHaveLength(7);
   });
 });

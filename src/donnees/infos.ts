@@ -42,7 +42,7 @@ function lire(url: string): Promise<Json | null> {
 }
 
 const d = (a: Aeroport, b: { lat: number; lon: number }) => distanceSphere(a.lat, a.lon, b.lat, b.lon);
-function distanceSphere(la1: number, lo1: number, la2: number, lo2: number): number {
+export function distanceSphere(la1: number, lo1: number, la2: number, lo2: number): number {
   if (Math.abs(la1 - la2) < 1 && Math.abs(lo1 - lo2) < 1) return distanceM(la1, lo1, la2, lo2);
   const r = Math.PI / 180;
   const c = Math.sin(la1 * r) * Math.sin(la2 * r) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.cos((lo2 - lo1) * r);

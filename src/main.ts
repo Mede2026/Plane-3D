@@ -3,10 +3,11 @@ import '@fontsource/b612/latin-700.css';
 import '@fontsource/b612-mono/latin-400.css';
 import '@fontsource/b612-mono/latin-700.css';
 import './style.css';
-import { BoundingSphere, type Cartesian2, Cartesian3, Cartographic, HeadingPitchRange, Math as CMath, ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
+import { BoundingSphere, type Cartesian2, Cartesian3, Cartographic, HeadingPitchRange, Math as CMath, Matrix4, Transforms, ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
+import { RAYON_NM, centreZone } from '../supabase/functions/avions/logique';
 import { ZONE } from './config';
 import { CoucheAvions } from './carte/avions';
-import { MOBILE, creerCarte, recentrer, zoomer } from './carte/carte';
+import { MOBILE, allerA, creerCarte, recentrer, regarde, zoomer } from './carte/carte';
 import { chargerGeoide } from './carte/geoide';
 import { Decor } from './carte/decor';
 import { Eclairage } from './carte/eclairage';
@@ -14,10 +15,12 @@ import { Effets } from './carte/effets';
 import { Precipitations } from './carte/precipitations';
 import { PhotosDevant } from './carte/photos-devant';
 import { Reperes } from './carte/reperes';
+import { Route } from './carte/route';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
 import { SuiviMeteo, resumer } from './donnees/meteo';
 import { Interrogation, type Statut } from './donnees/interrogation';
+import { distanceSphere } from './donnees/infos';
 import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Echelle } from './interface/echelle';
 import { Fiche } from './interface/fiche';
@@ -83,12 +86,15 @@ async function lancer(): Promise<void> {
     if (ouvert === !$('photo').hidden) return;
     if (ouvert) {
       choisir(null);
+      photo.calculer();
       photo.ouvrir();
+      voirPassage();
     } else photo.fermer();
     $('btn-photo').setAttribute('aria-pressed', String(ouvert));
     panneaux();
   };
-  const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre });
+  const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre, trajet: () => voirTrajet() });
+  const route = new Route(scene);
 
   const reperes = new Reperes(scene);
   const allerVers = (hex: string) => {
@@ -100,13 +106,45 @@ async function lancer(): Promise<void> {
       offset: new HeadingPitchRange(CMath.toRadians(v.cap + 25), CMath.toRadians(-32), 9_000),
     });
   };
-  brancherRecherche(flotte, allerVers);
+  // Montre tous ces points ensemble, à côté du panneau ouvert.
+  const cadrer = (points: Cartesian3[]) => {
+    const sphere = BoundingSphere.fromPoints(points);
+    const r = Math.max(sphere.radius, 2_500);
+    const etroit = innerWidth < 700;
+    const repere = Transforms.eastNorthUpToFixedFrame(sphere.center);
+    const centre = Matrix4.multiplyByPoint(repere, new Cartesian3(etroit ? 0 : -0.45 * r, etroit ? -1.3 * r : 0, 0), new Cartesian3());
+    scene.camera.flyToBoundingSphere(new BoundingSphere(centre, 1), {
+      duration: 1.6,
+      offset: new HeadingPitchRange(0, CMath.toRadians(r > 400_000 ? -75 : -55), r * (etroit ? 6 : 3.6)),
+    });
+  };
+  // Montre ensemble le photographe et son prochain avion, à côté du panneau.
+  const voirPassage = () => {
+    const { lieu, prochain } = photo;
+    const v = prochain && couche.trouver(prochain.releve.hex);
+    if (!lieu || !v) return;
+    cadrer([Cartesian3.fromDegrees(lieu.lon, lieu.lat, reperes.altitude(lieu)), v.position]);
+  };
+  const voirTrajet = () => {
+    const v = couche.trouver(couche.choisi);
+    const { arrivee } = fiche;
+    if (!v || !arrivee) return;
+    if (poursuite.hex) suivre();
+    cadrer([Cartesian3.fromDegrees(arrivee.lon, arrivee.lat), v.position]);
+  };
+  brancherRecherche(flotte, allerVers, (l) => {
+    choisir(null);
+    montrerPhoto(false);
+    allerA(carte, l.lat, l.lon);
+  });
   const photo = new PanneauPhoto($('photo'), flotte, (l) => reperes.altitude(l), {
     choisir: allerVers,
+    voir: voirPassage,
     fermer: () => montrerPhoto(false),
     placer: (actif) => (scene.canvas.style.cursor = actif ? 'crosshair' : ''),
     lieu: (l) => {
       poursuite.arreter();
+      if (photo.prochain) return voirPassage();
       const sol = Cartesian3.fromDegrees(l.lon, l.lat, reperes.altitude(l));
       scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 1.6, offset: new HeadingPitchRange(0, CMath.toRadians(-48), 26_000) });
     },
@@ -155,6 +193,17 @@ async function lancer(): Promise<void> {
   let demo = false;
   let statut: Statut = { etat: 'connexion' };
   let boucle: Interrogation;
+  // Les avions chargés sont ceux autour de l'endroit regardé, ou de l'avion choisi.
+  let zone = centreZone(ZONE.lat, ZONE.lon);
+  const zoneActuelle = () => {
+    const hex = poursuite.hex ?? (couche.choisi && couche.aLEcran(couche.choisi) ? couche.choisi : null);
+    const e = couche.trouver(hex)?.avion.etat;
+    const ici = e ?? regarde(carte);
+    // Une marge évite de changer sans arrêt au bord de deux zones.
+    if (distanceSphere(zone.lat, zone.lon, ici.lat, ici.lon) > 170_000) zone = centreZone(ici.lat, ici.lon);
+    meteo.aller(zone);
+    return zone;
+  };
   const demarrer = (modeDemo: boolean) => {
     boucle?.arreter();
     choisir(null);
@@ -169,7 +218,7 @@ async function lancer(): Promise<void> {
     b.textContent = demo ? 'Quitter la démo' : 'Démo';
     const faux = new Demo();
     boucle = new Interrogation(
-      demo ? async () => faux.lire() : (signal) => chargerAvions(ZONE, signal),
+      demo ? async () => faux.lire() : (signal) => chargerAvions({ ...zoneActuelle(), rayonNM: RAYON_NM }, signal),
       (lot) => flotte.recevoir(lot),
       (s) => (statut = s),
     );
@@ -192,7 +241,8 @@ async function lancer(): Promise<void> {
   $('meteo').onclick = () => (brut = !brut);
   const ecrireMeteo = () => {
     const v = poursuite.hex ? couche.trouver(poursuite.hex)?.avion.etat : null;
-    const b = meteo.pres(v?.lat ?? ZONE.lat, v?.lon ?? ZONE.lon);
+    const ici = v ?? regarde(carte);
+    const b = meteo.pres(ici.lat, ici.lon);
     const el = $('meteo');
     el.hidden = !b;
     const texte = b ? (brut ? b.brut : resumer(b)) : '';
@@ -242,6 +292,10 @@ async function lancer(): Promise<void> {
       }
       poursuite.avancer(v, dt);
     }
+    const attendu = $('photo').hidden ? null : photo.prochain;
+    couche.annonce = attendu?.releve.hex ?? null;
+    route.avancer(couche.choisi ? v : null, fiche.arrivee, t);
+    reperes.suivreAvion((attendu && couche.trouver(attendu.releve.hex)?.position) ?? null, attendu);
     effets.avancer(dt);
     decor.avancer(dt);
     // En suivi, Cesium prépare aussi les cases voisines, juste hors de l'écran.
@@ -261,7 +315,7 @@ async function lancer(): Promise<void> {
       ecrireMeteo();
       photo.calculer();
       photo.dessiner();
-      const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : (photo.passages[0] ?? null);
+      const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : photo.prochain;
       reperes.montrer(photo.lieu, passage);
       if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible, v.choix);
       echelle.dessiner(couche.visuels.values(), couche.choisi);

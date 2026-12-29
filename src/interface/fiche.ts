@@ -1,6 +1,6 @@
 import { CATALOGUE, type ChoixModele } from '../carte/modeles';
 import { rvb } from '../carte/couleurs';
-import { type Infos, chargerInfos } from '../donnees/infos';
+import { type Infos, chargerInfos, distanceSphere } from '../donnees/infos';
 import type { Releve } from '../donnees/types';
 import type { Passage } from '../mouvement/passages';
 import { sections } from './details';
@@ -23,12 +23,14 @@ export class Fiche {
 
   constructor(
     private el: HTMLElement,
-    actions: { fermer: () => void; suivre: () => void },
+    actions: { fermer: () => void; suivre: () => void; trajet: () => void },
   ) {
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div>
         <button type="button" class="fermer" aria-label="Fermer la fiche"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
       <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
+      <p class="arrivee"></p>
+      <button type="button" class="bouton voir-trajet" hidden>Voir où il s’en va</button>
       <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
       <p class="proche" hidden></p>
       <p class="approche" hidden></p>
@@ -39,6 +41,7 @@ export class Fiche {
     this.q = (s) => el.querySelector(s)!;
     this.q<HTMLButtonElement>('.fermer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.suivre').onclick = actions.suivre;
+    this.q<HTMLButtonElement>('.voir-trajet').onclick = actions.trajet;
     const plus = this.q<HTMLButtonElement>('.plus');
     plus.onclick = () => {
       const ouvert = this.q('.tout').hidden;
@@ -61,12 +64,31 @@ export class Fiche {
     proche.hidden = !passage || passage.quandMs < maintenant - 3000;
     if (passage) proche.textContent = `Passe près de toi à ${heureExacte(passage.quandMs)} (${rebours(passage.quandMs - maintenant)})`;
     this.demanderInfos(r);
+    this.ecrireArrivee(r, maintenant);
     if (r === this.dernier) return;
     this.dernier = r;
     this.q('h2').textContent = r.indicatif ?? r.immatriculation ?? r.hex.toUpperCase();
     this.entete(r);
     for (const [id, , lire] of LIGNES) this.valeur(this.q(`[data-id=${id}]`), lire(r));
     if (!this.q('.tout').hidden) this.dessinerTout(r);
+  }
+
+  /** Aéroport d'arrivée probable de l'avion affiché. */
+  get arrivee() {
+    return this.infos?.trajet?.a ?? null;
+  }
+
+  private ecrireArrivee(r: Releve, maintenant: number): void {
+    const { arrivee } = this;
+    const el = this.q('.arrivee');
+    this.q('.voir-trajet').hidden = !arrivee;
+    let texte = '';
+    if (arrivee) {
+      const d = distanceSphere(r.lat, r.lon, arrivee.lat, arrivee.lon);
+      texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
+      if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, arrivée vers ${heureExacte(maintenant + (d / r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
+    } else if (this.infos) texte = r.auSol ? 'Destination non disponible.' : 'Destination non disponible. Le pointillé montre sa direction pour les 5 prochaines minutes.';
+    if (el.textContent !== texte) el.textContent = texte;
   }
 
   private entete(r: Releve): void {

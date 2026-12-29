@@ -57,7 +57,6 @@ export function sections(r: Releve): [string, Ligne[]][] {
       ['Pilote auto', d.modes.length ? d.modes.map((m) => MODES[m] ?? m).join(', ') : null],
       ['Position', `${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}`],
       ['Type de position', source(d.source)],
-      ['Distance du centre', u(d.distanceNM, 'NM', 1)],
       ['Messages reçus', d.messages === null ? null : nb(d.messages)],
       ['Force du signal', u(d.signalDb, 'dB', 1)],
     ]],

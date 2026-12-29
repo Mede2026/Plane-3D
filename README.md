@@ -1,6 +1,6 @@
 # Plane-3D
 
-Les avions autour de Montréal, en direct et en 3D.
+Les avions du Canada, des États-Unis, du Mexique et des Antilles, en direct et en 3D.
 
 ## Lancer le site
 
@@ -26,14 +26,17 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 
 | Pour changer... | Fichier |
 |---|---|
-| La région, le retard | `src/config.ts` |
+| Le point de départ, le retard | `src/config.ts` |
+| Les villes de la recherche | `src/donnees/lieux.ts` |
+| Les icônes vues de loin | `src/carte/icones.ts` |
+| La ligne vers la destination | `src/carte/route.ts` |
 | Le modèle 3D de chaque type d'avion | `src/carte/modeles.ts` |
 | Train, volets, phares, moteurs | `src/mouvement/phases.ts` |
 | La nuit et le projecteur | `src/carte/eclairage.ts` |
 | La météo, la pluie et la neige | `src/donnees/meteo.ts`, `src/carte/precipitations.ts` |
 | La source des données | `src/donnees/source.ts` |
 | Le mouvement | `src/mouvement/trajectoire.ts` |
-| Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/relief.ts` |
+| Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/photos-usa.ts`, `src/carte/relief.ts` |
 | La prédiction « Prochaine photo » | `src/mouvement/passages.ts` |
 | L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
 
@@ -87,7 +90,7 @@ Le bouton **Run workflow** apparaît quand ce fichier est sur la branche princip
 **À surveiller :** un onglet ouvert fait environ 1 800 demandes à l'heure à Supabase.
 Vérifie la limite de ton forfait avant de partager le site à beaucoup de monde.
 
-Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans `supabase/functions/avions/logique.ts`.
+Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) sont dans `supabase/functions/avions/logique.ts` : redéploie la fonction après un changement.
 
 ## Limites connues
 
@@ -101,6 +104,9 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 - Les couleurs des modèles ne sont pas celles des vraies compagnies.
 - Les petits avions à hélice et les hélicoptères n'ont pas de modèle 3D : ils restent en icône.
 - La météo vient des bulletins METAR, publiés chaque heure ou quand le temps change. Sans le proxy Supabase, seul le bulletin de Montréal-Trudeau est lu, avec environ une heure de retard. La pluie et la neige s'affichent seulement sous les nuages.
+- Une seule zone est chargée à la fois : 250 milles nautiques (463 km) autour de l'endroit regardé ou de l'avion choisi. Tous les visiteurs partagent la limite d'adsb.fi : s'ils regardent des régions différentes, les mises à jour ralentissent.
+- Les photos précises couvrent le sud du Québec et les États-Unis. Ailleurs, le sol vient du satellite (10 m par pixel).
+- La destination vient de bases publiques de trajets : elle est probable, pas certaine.
 - Ne pas utiliser pour la navigation.
 
 ## Crédits et conditions
