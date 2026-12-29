@@ -137,6 +137,8 @@ export class SuiviMeteo {
       if (zone === this.zone) this.bulletins = recus;
     } catch (e) {
       console.warn('Météo non disponible', e);
+      // Relais occupé : on réessaie au prochain passage de la minuterie (30 s).
+      if (zone === this.zone) this.prochain = 0;
     }
   }
 
