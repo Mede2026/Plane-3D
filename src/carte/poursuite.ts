@@ -1,4 +1,4 @@
-import { type Camera, Cartesian3, Math as CMath, Matrix3, Matrix4, type Scene } from 'cesium';
+import { type Camera, Cartesian3, Math as CMath, Matrix3, Matrix4, type PerspectiveFrustum, type Scene } from 'cesium';
 import { RAD, adoucir, ecart, normaliser } from '../mouvement/angles';
 import type { Visuel } from './avions';
 
@@ -15,6 +15,9 @@ export class Poursuite {
   private camera: Camera;
   private zoomMin: number;
   hex: string | null = null;
+  /** Place de l'avion au-dessus du centre de l'écran : 0 = centre, 1 = bord du haut. */
+  monter = 0;
+  private monte = 0;
 
   constructor(private scene: Scene) {
     this.camera = scene.camera;
@@ -42,24 +45,38 @@ export class Poursuite {
     this.scene.screenSpaceCameraController.minimumZoomDistance = this.zoomMin;
   }
 
+  /** Baisse le point visé pour que l'avion apparaisse plus haut à l'écran. */
+  private decaler(repere: Matrix4, local: Cartesian3): Matrix4 {
+    const versCamera = Cartesian3.normalize(local, new Cartesian3());
+    const droite = Cartesian3.cross(Cartesian3.UNIT_Z, versCamera, new Cartesian3());
+    if (Cartesian3.magnitude(droite) < 1e-4) return repere;
+    const haut = Cartesian3.cross(versCamera, Cartesian3.normalize(droite, droite), new Cartesian3());
+    const fovy = (this.camera.frustum as PerspectiveFrustum).fovy ?? 1;
+    const baisse = -Cartesian3.magnitude(local) * Math.tan(fovy / 2) * this.monte;
+    return Matrix4.multiplyByTranslation(repere, Cartesian3.multiplyByScalar(haut, baisse, haut), new Matrix4());
+  }
+
   avancer(v: Visuel, dt: number): void {
+    this.monte += (this.monter - this.monte) * (1 - Math.exp(-dt / 0.35));
     // La caméra tourne un peu après l'avion : le virage se voit.
     this.cap = normaliser(this.cap + ecart(this.cap, v.cap) * (1 - Math.exp(-dt / 1.1)));
     const repere = Matrix4.multiplyByMatrix3(v.repere, Matrix3.fromRotationZ(-this.cap * RAD), new Matrix4());
 
     if (!this.depart) {
       // La position locale (réglée par l'utilisateur) est gardée, seul le repère avance.
-      this.camera.lookAtTransform(repere, Cartesian3.clone(this.camera.position));
+      const place = Cartesian3.clone(this.camera.position);
+      this.camera.lookAtTransform(this.decaler(repere, place), place);
       return;
     }
     this.temps += dt;
     const k = adoucir(this.temps / DUREE);
     // Position finale : derrière, un peu à droite et au-dessus.
     const local = new Cartesian3(48, -118, 34);
-    const but = Matrix4.multiplyByPoint(repere, local, new Cartesian3());
+    const vise0 = this.decaler(repere, local);
+    const but = Matrix4.multiplyByPoint(vise0, local, new Cartesian3());
     if (k >= 1) {
       this.depart = null;
-      this.camera.lookAtTransform(repere, local);
+      this.camera.lookAtTransform(vise0, local);
       this.scene.screenSpaceCameraController.enableInputs = true;
       return;
     }
@@ -67,7 +84,7 @@ export class Poursuite {
     // On s'approche vite au début et doucement à la fin, pour arriver sans choc.
     const reste = Math.pow(1 - k, 2.2);
     const destination = Cartesian3.lerp(but, pos, reste, new Cartesian3());
-    const versAvion = Cartesian3.subtract(v.position, destination, new Cartesian3());
+    const versAvion = Cartesian3.subtract(Matrix4.getTranslation(vise0, new Cartesian3()), destination, new Cartesian3());
     Cartesian3.normalize(versAvion, versAvion);
     const vise = adoucir(Math.min(1, k * 2.5));
     const direction = Cartesian3.lerp(dir, versAvion, vise, new Cartesian3());

@@ -62,6 +62,7 @@ export class Trainees {
     if (this.futur?.ready) {
       if (this.actuel) this.blocs.remove(this.actuel);
       this.actuel = this.futur;
+      this.actuel.show = true;
       this.futur = null;
       for (const [id, n] of this.futurFixes) {
         const t = this.traces.get(id);
@@ -92,10 +93,13 @@ export class Trainees {
       if (n < 2 || t.opacite < 0.05) continue;
       const debut = id === this.choisi ? 0 : Math.max(0, n - LONG_AUTRES);
       const positions = t.pos.slice(debut);
+      const longueur = id === this.choisi ? LONG_MAX : LONG_AUTRES;
       if (positions.length < 2) continue;
       const colors = positions.map((_, k) => {
-        const age = k / (positions.length - 1);
-        return couleur(t.alt[debut + k]).withAlpha(0.95 * t.opacite * Math.pow(age, 0.8));
+        // Selon l'âge du point, et non la longueur de la trace : sinon toute la ligne changerait de teinte aux 2 secondes.
+        const age = 1 - (positions.length - 1 - k) / longueur;
+        const bout = Math.min(1, k / 3);
+        return couleur(t.alt[debut + k]).withAlpha(0.95 * t.opacite * Math.pow(Math.max(0, age), 0.8) * bout);
       });
       instances.push(
         new GeometryInstance({
@@ -114,6 +118,8 @@ export class Trainees {
         geometryInstances: instances,
         appearance: new PolylineColorAppearance({ translucent: true }),
         asynchronous: true,
+        // Montré seulement au moment de l'échange : dessinés ensemble, les deux blocs feraient un éclat.
+        show: false,
         allowPicking: false,
       }),
     ) as Primitive;

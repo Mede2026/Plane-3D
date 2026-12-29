@@ -31,6 +31,8 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | Les icônes vues de loin | `src/carte/icones.ts` |
 | La ligne vers la destination | `src/carte/route.ts` |
 | Le modèle 3D de chaque type d'avion | `src/carte/modeles.ts` |
+| Les couleurs des compagnies | `src/carte/livrees.ts` |
+| La liste des avions rares | `src/donnees/rares.ts` |
 | Train, volets, phares, moteurs | `src/mouvement/phases.ts` |
 | Les bâtiments 3D | `src/carte/batiments.ts` (affichage), `src/carte/batir.ts` (formes) |
 | Les lumières de piste | `src/carte/balises.ts` |
@@ -104,7 +106,9 @@ Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) s
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
 - La nuit suit le vrai Soleil, mais le sol s'assombrit seulement quand on s'approche ou qu'on suit un avion. Un seul avion à la fois éclaire le sol.
 - Les traînées blanches et la fumée des pneus sont simulées. Les véhicules au sol existent seulement dans la démo.
-- Les couleurs des modèles ne sont pas celles des vraies compagnies.
+- Les couleurs des compagnies sont simplifiées et sans logo. Un avion peint d'une façon spéciale garde les couleurs habituelles, et une compagnie absente de la liste garde celles du modèle.
+- « Avion rare » vient d'une liste fixe de types d'avions, pas d'une mesure.
+- Après l'ajout d'un modèle 3D, lancer `node scripts/creer-peinture.mjs` pour pouvoir le peindre.
 - Les petits avions à hélice et les hélicoptères n'ont pas de modèle 3D : ils restent en icône.
 - La météo vient des bulletins METAR, publiés chaque heure ou quand le temps change. Sans le proxy Supabase, seul le bulletin de Montréal-Trudeau est lu, avec environ une heure de retard. La pluie et la neige s'affichent seulement sous les nuages.
 - Une seule zone est chargée à la fois : 250 milles nautiques (463 km) autour de l'endroit regardé ou de l'avion choisi. Tous les visiteurs partagent la limite d'adsb.fi : s'ils regardent des régions différentes, les mises à jour ralentissent.

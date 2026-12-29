@@ -11,6 +11,9 @@ import { couleur } from './couleurs';
 import { Icones } from './icones';
 import { Animateur } from './animateur';
 import { CATALOGUE, type ChoixModele, type FicheModele, choisirModele } from './modeles';
+import { type Livree, choisirLivree } from './livrees';
+import { Peinture } from './peinture';
+import { type Rarete, rarete } from '../donnees/rares';
 import { Trainees } from './trainees';
 
 /** Chaque avion compte environ 120 pièces à dessiner : on limite le nombre. */
@@ -20,6 +23,7 @@ const RESERVE = MOBILE ? 3 : 8;
 const PRES = 3_000;
 const LOIN = 4_000;
 const TAILLE_MIN = 38;
+const OR = Color.fromCssColorString('#ffc454');
 const UN = new Cartesian3(1, 1, 1);
 const TAILLE_ICONE = MOBILE ? 36 : 40;
 /** De très loin, les icônes rapetissent pour ne pas s'empiler. */
@@ -31,6 +35,7 @@ interface Pion {
   url: string;
   modele: Model;
   animateur: Animateur;
+  peinture: Peinture;
 }
 
 export interface Visuel {
@@ -48,6 +53,8 @@ export interface Visuel {
   solM: number;
   choix: ChoixModele | null;
   phases: Phases;
+  livree: Livree | null;
+  rare: Rarete | null;
   /** Vrai si le modèle 3D est affiché. */
   readonly en3d: boolean;
 }
@@ -67,6 +74,7 @@ interface VisuelInterne extends Visuel {
   /** Modèle en préparation, qui remplacera `pion`. */
   attente: Pion | null;
   type: string | null;
+  indicatif: string | null;
   neuf: boolean;
   /** Temps écoulé depuis son dernier calcul, en secondes. */
   attendu: number;
@@ -104,6 +112,9 @@ export class CoucheAvions {
     this.icones = new Icones(scene);
     this.etiquettes = scene.primitives.add(new LabelCollection({ scene }));
     scene.primitives.add(this.lignes);
+    scene.preRender.addEventListener(() => {
+      for (const v of this.visuels.values()) if (v.pion?.modele.show) v.pion.peinture.avancer(scene.camera.viewMatrix, v.matrice);
+    });
     this.aplomb = this.lignes.add({
       show: false, width: 1.2, positions: [Cartesian3.ZERO, Cartesian3.UNIT_X],
       material: Material.fromType('Color', { color: Color.WHITE.withAlpha(0.45) }),
@@ -130,7 +141,7 @@ export class CoucheAvions {
     this.enRoute.add(url);
     this.creerModele(url)
       .then(
-        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche) }),
+        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche), peinture: new Peinture(modele, url.split('/')[1]) }),
         (e) => {
           this.echecs.set(url, (this.echecs.get(url) ?? 0) + 1);
           console.warn(`Modèle illisible : ${url}`, e);
@@ -171,6 +182,11 @@ export class CoucheAvions {
     v.pion = nouveau;
   }
 
+  /** Avions rares affichés, du plus proche au plus loin. */
+  rares(): Visuel[] {
+    return [...this.visuels.values()].filter((v) => v.rare && !v.neuf && v.avion.opacite > 0.3).sort((a, b) => a.distance - b.distance);
+  }
+
   trouver(hex: string | null): Visuel | null {
     const a = hex ? this.flotte.trouver(hex) : undefined;
     const v = a && this.visuels.get(a.id);
@@ -182,7 +198,7 @@ export class CoucheAvions {
     const choix = choisirModele(r);
     const fiche = CATALOGUE[choix?.fichier ?? 'a320neo'];
     return {
-      choix, type: r.type, phases: new Phases(fiche.rayonRoue, fiche.demarrageS), matrice: new Matrix4(), attente: null,
+      choix, type: r.type, indicatif: r.indicatif, livree: choisirLivree(r.indicatif), rare: rarete(r), phases: new Phases(fiche.rayonRoue, fiche.demarrageS), matrice: new Matrix4(), attente: null,
       avion, position: new Cartesian3(), hauteur: 0, altitude: 0, cap: 0, distance: Infinity, repere: new Matrix4(),
       icone: this.icones.creer(), trace: false,
       etiquette: this.etiquettes.add({
@@ -267,8 +283,11 @@ export class CoucheAvions {
     v.distance = Cartesian3.distance(cam, v.position);
     v.neuf = false;
 
-    if (e.releve.type !== v.type) {
+    if (e.releve.type !== v.type || e.releve.indicatif !== v.indicatif) {
       v.type = e.releve.type;
+      v.indicatif = e.releve.indicatif;
+      v.livree = choisirLivree(v.indicatif);
+      v.rare = rarete(e.releve);
       v.choix = choisirModele(e.releve);
     }
     // Loin du sol, l'altitude suffit ; près du sol, on mesure depuis le relief affiché.
@@ -293,12 +312,14 @@ export class CoucheAvions {
     }
 
     const boites: [number, number][] = [];
-    const placees = tous.sort((a, b) => Number(b.avion.hex === this.choisi) - Number(a.avion.hex === this.choisi));
+    const rang = (v: Visuel) => (v.avion.hex === this.choisi ? 2 : v.rare ? 1 : 0);
+    const placees = tous.sort((a, b) => rang(b) - rang(a));
     for (const v of placees) {
       // Inutile d'écrire son nom sur l'avion qu'on regarde de près.
-      const nomme = v.avion.hex !== this.annonce && v.distance < (MOBILE ? 170_000 : 210_000) && !(v.avion.hex === this.suivi && v.distance < 900);
+      const nomme = v.avion.hex !== this.annonce && v.distance < (MOBILE ? 170_000 : 210_000) * (v.rare ? 4 : 1) && !(v.avion.hex === this.suivi && v.distance < 900);
       const p = nomme ? this.ecran(v) : null;
-      const texte = v.avion.etat?.releve.indicatif ?? '';
+      const nom = v.avion.etat?.releve.indicatif ?? '';
+      const texte = v.rare ? `★ ${nom || v.rare.nom}` : nom;
       const libre = p && texte && !boites.some(([x, y]) => Math.abs(x - p.x) < 72 && Math.abs(y - p.y) < 34);
       v.etiquette.show = Boolean(libre);
       if (!libre) continue;
@@ -323,14 +344,15 @@ export class CoucheAvions {
     // De loin, les avions stationnés s'empilent sur l'aéroport : plus petits, ils laissent voir ceux qui volent.
     const gare = avion.etat!.sol >= 1 && v.distance > 25_000;
     const teinte = (choisi ? Color.WHITE : couleur(v.altitude)).withAlpha(opIcone);
-    this.icones.placer(v.icone, this.scene.camera, v.repere, position, v.cap, tailleIcone(v.distance) * (choisi ? 1.4 : gare ? 0.6 : 1), teinte);
+    this.icones.placer(v.icone, this.scene.camera, v.repere, position, v.cap, tailleIcone(v.distance) * (choisi ? 1.4 : v.rare ? 1.25 : gare ? 0.6 : 1), teinte, v.rare !== null);
 
     Matrix4.fromTranslationQuaternionRotationScale(position, Transforms.headingPitchRollQuaternion(position, hpr), UN, v.matrice);
+    v.pion?.peinture.choisir(v.livree);
     if (v.pion) this.poserModele(v.pion, v, op * v.melange);
     if (v.attente) this.poserModele(v.attente, v, 0.004);
     if (v.etiquette.show) {
       v.etiquette.position = position;
-      v.etiquette.fillColor = Color.WHITE.withAlpha(op * (choisi ? 1 : 0.86));
+      v.etiquette.fillColor = (v.rare ? OR : Color.WHITE).withAlpha(op * (choisi ? 1 : 0.86));
     }
     if (!v.trace) this.trainees.retirer(avion.id);
     else this.trainees.noter(avion.id, position, v.altitude, op);

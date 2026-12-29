@@ -9,7 +9,7 @@ const COTE = 96;
 const SILHOUETTE =
   'M32 5c2.3 0 3.7 4 3.7 9v9.5L57 37.5v4.3l-21.3-6V49l6.3 4.8v3.4L32 54.6l-10 2.6v-3.4L28.300 49V35.800L7 41.800v-4.300l21.300-14V14c0-5 1.400-9 3.700-9z';
 
-function dessiner(n: number): HTMLCanvasElement {
+function dessiner(n: number, rare: boolean): HTMLCanvasElement {
   const toile = document.createElement('canvas');
   toile.width = toile.height = COTE;
   const c = toile.getContext('2d')!;
@@ -19,6 +19,11 @@ function dessiner(n: number): HTMLCanvasElement {
   c.translate(-32, -32);
   const p = new Path2D(SILHOUETTE);
   c.lineJoin = 'round';
+  if (rare) {
+    c.lineWidth = 10;
+    c.strokeStyle = '#ffc454';
+    c.stroke(p);
+  }
   c.lineWidth = 5;
   c.strokeStyle = '#07121c';
   c.stroke(p);
@@ -41,7 +46,8 @@ export function decomposer(a: number, b: number, c: number, d: number): { tour: 
  */
 export class Icones {
   private liste: BillboardCollection;
-  private images = Array.from({ length: PAS }, (_, n) => dessiner(n));
+  /** Deuxième série, entourée d'or, dessinée seulement si un avion rare passe. */
+  private images = new Map<string, HTMLCanvasElement>();
   private horizon = new EllipsoidalOccluder(Ellipsoid.WGS84, Cartesian3.UNIT_X);
   private o = new Cartesian3();
   private e = new Cartesian3();
@@ -63,7 +69,7 @@ export class Icones {
     this.horizon.cameraPosition = camera.positionWC;
   }
 
-  placer(b: Billboard, camera: Camera, repere: Matrix4, position: Cartesian3, cap: number, taille: number, teinte: Color): void {
+  placer(b: Billboard, camera: Camera, repere: Matrix4, position: Cartesian3, cap: number, taille: number, teinte: Color, rare: boolean): void {
     // Derrière la courbure de la Terre : caché. Un avion au sol peut être sous l'ellipsoïde, d'où la marge.
     b.show = teinte.alpha > 0.01 && this.horizon.isPointVisible(Cartesian3.multiplyByScalar(position, 1.0008, this.o));
     if (!b.show) return;
@@ -78,7 +84,9 @@ export class Icones {
     const k = (m.image / (2 * Math.PI)) * PAS;
     const no = Math.round(k);
     const i = ((no % PAS) + PAS) % PAS;
-    b.setImage(`avion${i}`, this.images[i]);
+    const nom = `${rare ? 'rare' : 'avion'}${i}`;
+    if (!this.images.has(nom)) this.images.set(nom, dessiner(i, rare));
+    b.setImage(nom, this.images.get(nom)!);
     b.position = position;
     b.width = taille * Math.min(1.25, m.l);
     b.height = taille * Math.min(1.25, Math.max(0.3, m.h));

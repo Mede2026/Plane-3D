@@ -14,7 +14,7 @@ export function chercher(flotte: Flotte, texte: string): { hex: string; indicati
     .slice(0, 8);
 }
 
-export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void, aller: (l: Endroit) => void): void {
+export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void, aller: (l: Endroit) => void, rares: () => { hex: string; nom: string; indicatif: string }[]): void {
   const champ = document.querySelector<HTMLInputElement>('#recherche')!;
   const liste = document.querySelector<HTMLUListElement>('#resultats')!;
   const boite = champ.closest<HTMLElement>('.recherche')!;
@@ -26,7 +26,6 @@ export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void
     champ.blur();
     action();
   };
-  const afficher = () => {
     const ligne = (nom: string, detail: string, action: () => void) => {
         const li = document.createElement('li');
         const b = Object.assign(document.createElement('button'), { type: 'button', textContent: nom });
@@ -35,6 +34,7 @@ export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void
         li.append(b);
         return li;
     };
+  const afficher = () => {
     const lieux = chercherLieux(champ.value).map((l) => ligne(l.nom, `${l.code} · ${l.pays}`, () => aller(l)));
     const avions = chercher(flotte, champ.value).map((a) => ligne(a.indicatif, a.type ?? '', () => choisir(a.hex)));
     liste.hidden = false;
@@ -44,6 +44,11 @@ export function brancherRecherche(flotte: Flotte, choisir: (hex: string) => void
       li.append(Object.assign(document.createElement('p'), { textContent: 'Aucune ville ni avion affiché avec ce nom.' }));
       liste.append(li);
     }
+  };
+  document.querySelector<HTMLButtonElement>('#rares')!.onclick = () => {
+    if (!liste.hidden) return fermer();
+    liste.hidden = false;
+    liste.replaceChildren(...rares().slice(0, 12).map((a) => ligne(`★ ${a.nom}`, a.indicatif, () => choisir(a.hex))));
   };
   champ.addEventListener('input', afficher);
   champ.addEventListener('focus', afficher);

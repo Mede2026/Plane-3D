@@ -32,6 +32,8 @@ const TYPES: [string, string][] = [
   ['B77W', 'BOEING 777-300ER'],
   ['B789', 'BOEING 787-9'],
 ];
+/** Avions rares de la démo, selon leur numéro. */
+const RARES: Record<number, [string, string]> = { 4: ['A388', 'AIRBUS A-380-800'], 7: ['B744', 'BOEING 747-400'] };
 const M = 111_195;
 /** Seuil de la piste 24R de Montréal-Trudeau (approximatif). */
 const PISTE = { lat: 45.4835, lon: -73.7365, route: 223 };
@@ -63,7 +65,7 @@ export class Demo {
   }
 
   private creer(n: number, plan: Faux['plan'], debut: boolean): Faux {
-    const base = { n, type: n === 0 || plan === 'escale' || plan === 'depart' ? A320NEO : TYPES[n % TYPES.length], plan, virage: 0, vz: 0, age: 0, dernier: null };
+    const base = { n, type: n === 0 || plan === 'escale' || plan === 'depart' ? A320NEO : (RARES[n] ?? TYPES[n % TYPES.length]), plan, virage: 0, vz: 0, age: 0, dernier: null };
     if (plan === 'escale') return { ...base, lat: ESCALE.lat, lon: ESCALE.lon, alt: ALT_PISTE, v: 0, route: ESCALE.cap };
     if (plan === 'depart') return { ...base, ...DEPART, alt: ALT_PISTE, v: 0 };
     if (plan === 'approche') {

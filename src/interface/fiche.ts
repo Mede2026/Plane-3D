@@ -1,6 +1,8 @@
 import { CATALOGUE, type ChoixModele } from '../carte/modeles';
 import { rvb } from '../carte/couleurs';
 import { type Infos, chargerInfos, distanceSphere } from '../donnees/infos';
+import type { Livree } from '../carte/livrees';
+import type { Rarete } from '../donnees/rares';
 import type { Releve } from '../donnees/types';
 import type { Passage } from '../mouvement/passages';
 import { sections } from './details';
@@ -10,7 +12,7 @@ import { heureExacte, rebours } from './photo';
 const LIGNES = [
   ['altitude', 'Altitude', f.altitude],
   ['vitesse', 'Vitesse', f.vitesse],
-  ['montee', 'Montée / descente', f.montee],
+  ['montee', 'Montée', f.montee],
   ['cap', 'Cap', f.cap],
 ] as const;
 
@@ -18,6 +20,7 @@ const LIGNES = [
 export class Fiche {
   private q: <T extends Element = HTMLElement>(s: string) => T;
   private dernier: Releve | null = null;
+  private livree: Livree | null = null;
   private infosDe = '';
   private infos: Infos | null = null;
 
@@ -30,12 +33,13 @@ export class Fiche {
         <button type="button" class="fermer" aria-label="Fermer la fiche"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
       <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
       <p class="arrivee"></p>
-      <button type="button" class="bouton voir-trajet" hidden>Voir où il s’en va</button>
+      <p class="rare" hidden></p>
       <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
       <p class="proche" hidden></p>
       <p class="approche" hidden></p>
       <p class="perdu" hidden>Signal perdu : aucune antenne ne capte cet avion en ce moment. C’est fréquent près du sol.</p>
-      <div class="deux"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
+      <div class="actions"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
+        <button type="button" class="bouton voir-trajet" hidden>Où il va</button>
         <button type="button" class="bouton plus" aria-expanded="false">Plus d’infos</button></div>
       <div class="tout" hidden><a class="photo" target="_blank" rel="noopener" hidden>Voir une photo de cet avion sur airport-data.com</a><div class="sections"></div></div>`;
     this.q = (s) => el.querySelector(s)!;
@@ -52,10 +56,14 @@ export class Fiche {
     };
   }
 
-  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean, choix: ChoixModele | null): void {
+  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean, { choix, livree, rare }: { choix: ChoixModele | null; livree: Livree | null; rare: Rarete | null }): void {
     this.el.style.setProperty('--teinte', `rgb(${rvb(r.auSol ? 0 : altM).join(' ')})`);
     this.el.hidden = false;
     this.q('.perdu').hidden = visible;
+    this.livree = livree;
+    const special = rare ? `★ ${rare.nom} : ${rare.raison}` : '';
+    this.q('.rare').hidden = !rare;
+    if (this.q('.rare').textContent !== special) this.q('.rare').textContent = special;
     const approche = this.q('.approche');
     approche.hidden = choix?.exact === true;
     const texte = choix ? `Modèle 3D semblable : ${CATALOGUE[choix.fichier].nom}` : 'Pas de modèle 3D pour ce type d’avion.';
@@ -86,13 +94,13 @@ export class Fiche {
     if (arrivee) {
       const d = distanceSphere(r.lat, r.lon, arrivee.lat, arrivee.lon);
       texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
-      if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, arrivée vers ${heureExacte(maintenant + (d / r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
-    } else if (this.infos) texte = r.auSol ? 'Destination non disponible.' : 'Destination non disponible. Le pointillé montre sa direction pour les 5 prochaines minutes.';
+      if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, vers ${heureExacte(maintenant + (d / r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
+    } else if (this.infos) texte = r.auSol ? 'Destination non disponible.' : 'Destination non disponible. La ligne bleue montre sa direction pour les 5 prochaines minutes.';
     if (el.textContent !== texte) el.textContent = texte;
   }
 
   private entete(r: Releve): void {
-    this.q('.modele').textContent = [r.type ?? 'Type non disponible', r.immatriculation ?? 'immat. non disponible', this.infos?.compagnie].filter(Boolean).join(' · ');
+    this.q('.modele').textContent = [r.type ?? 'Type non disponible', r.immatriculation ?? 'immat. non disponible', this.infos?.compagnie ?? this.livree?.nom].filter(Boolean).join(' · ');
   }
 
   private valeur(dd: HTMLElement, m: f.Mesure): void {

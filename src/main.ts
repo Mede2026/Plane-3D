@@ -144,7 +144,7 @@ async function lancer(): Promise<void> {
     choisir(null);
     montrerPhoto(false);
     allerA(carte, l.lat, l.lon);
-  });
+  }, () => couche.rares().map((v) => ({ hex: v.avion.hex, nom: v.rare!.nom, indicatif: v.avion.etat?.releve.indicatif ?? '' })));
   const photo = new PanneauPhoto($('photo'), flotte, (l) => reperes.altitude(l), {
     choisir: allerVers,
     voir: voirPassage,
@@ -223,7 +223,7 @@ async function lancer(): Promise<void> {
     $('avis').hidden = true;
     const b = $('btn-demo');
     b.setAttribute('aria-pressed', String(demo));
-    b.textContent = demo ? 'Quitter la démo' : 'Démo';
+    b.textContent = !demo ? 'Démo' : innerWidth <= 700 ? 'Quitter' : 'Quitter la démo';
     const faux = new Demo();
     boucle = new Interrogation(
       demo ? async () => faux.lire() : (signal) => chargerAvions({ ...zoneActuelle(), rayonNM: RAYON_NM }, signal),
@@ -256,6 +256,20 @@ async function lancer(): Promise<void> {
     const texte = b ? (brut ? b.brut : resumer(b)) : '';
     if (el.textContent !== texte) el.textContent = texte;
     if ($('resultats').hidden) document.documentElement.style.setProperty('--haut', `${document.querySelector<HTMLElement>('.haut')!.offsetHeight}px`);
+  };
+  const ecrireRares = () => {
+    const n = couche.rares().length;
+    const el = $('rares');
+    el.hidden = !n;
+    const texte = `★ ${n} avion${n > 1 ? 's rares' : ' rare'} dans la zone`;
+    if (el.textContent !== texte) el.textContent = texte;
+  };
+  // Sur téléphone, l'avion suivi reste au milieu de la partie libre de l'écran, au-dessus de la fiche.
+  const cadrerSuivi = () => {
+    const f = $('fiche');
+    const enBas = innerWidth <= 700 && !f.hidden;
+    const libre = enBas ? (f.offsetTop + document.querySelector<HTMLElement>('.haut')!.getBoundingClientRect().bottom) / 2 : innerHeight / 2;
+    poursuite.monter = 1 - libre / (innerHeight / 2);
   };
   const ecrireStatut = () => {
     const el = $('statut');
@@ -329,11 +343,13 @@ async function lancer(): Promise<void> {
       ecrireStatut();
       $('btn-nuit').setAttribute('aria-pressed', String(eclairage.nuit > 0.5));
       ecrireMeteo();
+      ecrireRares();
+      cadrerSuivi();
       photo.calculer();
       photo.dessiner();
       const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : photo.prochain;
       reperes.montrer(photo.lieu, passage);
-      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible, v.choix);
+      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible, v);
       echelle.dessiner(couche.visuels.values(), couche.choisi);
     }
   });
@@ -357,7 +373,7 @@ async function lancer(): Promise<void> {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?v=${__VERSION_FICHIERS__}`).catch(() => {});
   }
-  if (import.meta.env.DEV) Object.assign(window, { plane: { batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { fiche, route, batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {
