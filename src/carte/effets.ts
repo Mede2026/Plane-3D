@@ -20,7 +20,10 @@ interface Bouffee {
 export class Effets {
   private fumees: Bouffee[] = [];
   private blanches: Bouffee[] = [];
+  private eaux: Bouffee[] = [];
   private enRoute = false;
+  /** Force de la pluie à l'aéroport, de 0 à 1. */
+  pluie = 0;
   private idSuivi = -1;
 
   constructor(
@@ -35,7 +38,7 @@ export class Effets {
     Model.fromGltfAsync({ url, show: false, allowPicking: false, environmentMapOptions: { enabled: false } } as Parameters<typeof Model.fromGltfAsync>[0])
       .then((modele) => {
         this.scene.primitives.add(modele);
-        liste.push({ modele, animateur: new Animateur(modele, { animations: [anim], demarrageS: 0 }), age: Infinity });
+        liste.push({ modele, animateur: new Animateur(modele, { animations: [anim], demarrageS: 0, trainCache: [] }), age: Infinity });
       }, (e) => console.warn(`Effet illisible : ${nom}`, e))
       .finally(() => (this.enRoute = false));
   }
@@ -55,7 +58,25 @@ export class Effets {
       f.modele.color = Color.WHITE.withAlpha(f.age < 2 ? 1 : 0.004);
       if (f.modele.ready) f.animateur.placer('fumee', f.age, 2);
     }
+    this.eclabousser(dt);
     this.trainees(dt);
+  }
+
+  /** Eau soulevée par les roues de l'avion suivi, quand il pleut vraiment. */
+  private eclabousser(dt: number): void {
+    const v = this.couche.trouver(this.couche.suivi);
+    const e = v?.avion.etat;
+    const mouille = this.pluie > 0 && v?.en3d && e && e.sol >= 0.9 && e.vitesse > 18;
+    const points = mouille ? CATALOGUE[v.choix!.fichier].contacts : [];
+    if (this.pluie > 0 && v?.en3d && v.hauteur - v.solM < 400) this.charger('effet-eau', this.eaux, 2, 'eau');
+    this.eaux.forEach((b, i) => {
+      b.modele.show = i < points.length;
+      if (!b.modele.show) return;
+      b.age = b.age === Infinity ? 0 : (b.age + dt) % 1;
+      Matrix4.multiplyByTranslation(v!.matrice, versCesium(points[i]), b.modele.modelMatrix);
+      b.modele.color = Color.WHITE.withAlpha(Math.min(1, (e!.vitesse - 18) / 25) * 0.8);
+      if (b.modele.ready) b.animateur.placer('eau', b.age, 1);
+    });
   }
 
   private toucher(v: Visuel): void {

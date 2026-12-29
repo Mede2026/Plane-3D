@@ -14,6 +14,8 @@ export interface FicheModele {
   demarrageS: number;
   /** Animations réellement présentes dans le fichier. */
   animations: string[];
+  /** Pièces invisibles quand le train est rentré. */
+  trainCache: string[];
 }
 export const CATALOGUE = catalogue as Record<string, FicheModele>;
 

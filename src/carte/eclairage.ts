@@ -32,6 +32,8 @@ export class Eclairage {
   choix: boolean | null = null;
   /** Nuit réelle ou choisie, sans tenir compte de la distance. */
   nuit = 0;
+  /** Part du ciel couverte de nuages, de 0 à 1. */
+  couvert = 0;
   private ambiance = 0;
   private sol = new Material({
     fabric: { type: 'NuitEtPhare', uniforms: { nuit: 0, puissance: 0, lampe: new Cartesian3(), direction: new Cartesian3(1, 0, 0) }, source: SOURCE },
@@ -66,7 +68,7 @@ export class Eclairage {
     if (actif !== (scene.globe.material === this.sol)) scene.globe.material = actif ? this.sol : (undefined as unknown as Material);
     scene.skyAtmosphere!.brightnessShift = melanger(this.jour.ciel, -0.72, n);
     scene.globe.atmosphereBrightnessShift = melanger(this.jour.air, -0.75, n);
-    (scene.light as DirectionalLight).intensity = melanger(this.jour.lumiere, 0.55, n);
+    (scene.light as DirectionalLight).intensity = melanger(this.jour.lumiere * (1 - 0.3 * this.couvert), 0.55, n);
     if (actif) this.viser(n);
   }
 

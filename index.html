@@ -28,6 +28,7 @@
         <input id="recherche" type="search" placeholder="Chercher un indicatif" aria-label="Chercher un avion par indicatif" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
         </div>
         <ul id="resultats" hidden></ul>
+        <button type="button" id="meteo" class="meteo" title="Toucher pour lire le bulletin original" hidden></button>
       </div>
     </header>
 
@@ -68,6 +69,7 @@
     <dialog id="credits" class="verre">
       <h2>Crédits</h2>
       <dl>
+        <dt>Météo</dt><dd>Bulletins METAR publiés par <a href="https://aviationweather.gov" target="_blank" rel="noopener">aviationweather.gov</a> (NOAA).</dd>
         <dt>Positions des avions</dt>
         <dd><a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, usage personnel et non commercial. Les données sont fournies sans garantie : ne pas utiliser pour la navigation.</dd>
         <dt>Images satellites</dt>

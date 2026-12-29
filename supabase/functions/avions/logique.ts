@@ -6,6 +6,29 @@ export const ZONES = [{ lat: 45.5, lon: -73.5, distMax: 100 }];
 const AGE_FRAIS_MS = 1800;
 const AGE_SECOURS_MS = 15_000;
 
+/** Bulletins météo (METAR) des aéroports de la région, au plus une demande par 4 minutes. */
+export const URL_METEO = 'https://aviationweather.gov/api/data/metar?ids=CYUL,CYHU,CYMX,CYQB,CYSC,KPBG,KBTV&format=json';
+
+interface Demande {
+  cle: string;
+  url: string;
+  fraisMs: number;
+  secoursMs: number;
+  valide(corps: unknown): boolean;
+}
+
+function lireDemande(q: URLSearchParams): Demande | null {
+  if (q.get('meteo') === '1') return { cle: 'meteo', url: URL_METEO, fraisMs: 240_000, secoursMs: 5_400_000, valide: Array.isArray };
+  const zone = validerZone(q);
+  return zone && {
+    cle: `${zone.lat},${zone.lon},${zone.dist}`,
+    url: `https://opendata.adsb.fi/api/v3/lat/${zone.lat}/lon/${zone.lon}/dist/${zone.dist}`,
+    fraisMs: AGE_FRAIS_MS,
+    secoursMs: AGE_SECOURS_MS,
+    valide: (c) => Array.isArray((c as { ac?: unknown }).ac),
+  };
+}
+
 export interface Outils {
   reserver(cle: string, ageMaxMs: number): Promise<{ corps: string | null; age_ms: number | null; reserve: boolean }>;
   enregistrer(cle: string, corps: string): Promise<void>;
@@ -48,15 +71,14 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
     return new Response(null, { status: 204, headers: { ...entetes, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '86400' } });
   }
   if (req.method !== 'GET') return erreur(405, 'Méthode non permise');
-  const zone = validerZone(new URL(req.url).searchParams);
-  if (!zone) return erreur(400, 'Zone non permise');
-  const cle = `${zone.lat},${zone.lon},${zone.dist}`;
+  const d = lireDemande(new URL(req.url).searchParams);
+  if (!d) return erreur(400, 'Zone non permise');
 
   for (let essai = 0; essai < 4; essai++) {
-    const c = await o.reserver(cle, AGE_FRAIS_MS);
+    const c = await o.reserver(d.cle, d.fraisMs);
     const age = c.age_ms ?? Infinity;
-    if (c.corps && age < AGE_FRAIS_MS) return succes(c.corps);
-    const secours = c.corps && age < AGE_SECOURS_MS ? c.corps : null;
+    if (c.corps && age < d.fraisMs) return succes(c.corps);
+    const secours = c.corps && age < d.secoursMs ? c.corps : null;
 
     if (!c.reserve) {
       // Quelqu'un d'autre est déjà en train de demander la suite.
@@ -65,20 +87,20 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
       continue;
     }
     try {
-      const rep = await o.appeler(`https://opendata.adsb.fi/api/v3/lat/${zone.lat}/lon/${zone.lon}/dist/${zone.dist}`);
-      if (rep.status === 429) {
+      const rep = await o.appeler(d.url);
+      if (rep.status === 429 && d.cle !== 'meteo') {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);
         await o.bloquer(s * 1000);
         return secours ? succes(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
       }
-      if (!rep.ok) throw new Error(`adsb.fi : ${rep.status}`);
+      if (!rep.ok) throw new Error(`${d.url} : ${rep.status}`);
       const corps = await rep.text();
-      if (!Array.isArray(JSON.parse(corps).ac)) throw new Error('Réponse inattendue');
-      await o.enregistrer(cle, corps);
+      if (!d.valide(JSON.parse(corps))) throw new Error('Réponse inattendue');
+      await o.enregistrer(d.cle, corps);
       return succes(corps);
     } catch (e) {
       console.error(e);
-      return secours ? succes(secours) : erreur(502, 'adsb.fi ne répond pas');
+      return secours ? succes(secours) : erreur(502, 'La source ne répond pas');
     }
   }
   return erreur(503, 'Réessaie dans un instant', { 'Retry-After': '3' });

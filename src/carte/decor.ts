@@ -75,7 +75,7 @@ export class Decor {
       Model.fromGltfAsync({ url, show: false, allowPicking: false, environmentMapOptions: { enabled: false }, gltfCallback } as unknown as Parameters<typeof Model.fromGltfAsync>[0]).then(
         (modele) => {
           this.scene.primitives.add(modele);
-          this.poses.push({ o, modele, animateur: new Animateur(modele, { animations: [...durees.keys()], demarrageS: 0 }), durees });
+          this.poses.push({ o, modele, animateur: new Animateur(modele, { animations: [...durees.keys()], demarrageS: 0, trainCache: [] }), durees });
         },
         (e) => console.warn(`Objet illisible : ${o.fichier}`, e),
       );

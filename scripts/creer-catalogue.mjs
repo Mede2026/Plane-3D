@@ -75,6 +75,8 @@ for (const f of noms('leger')) {
     porte: b.porte_g ? [arrondi(b.porte_g.max[0]), arrondi(b.porte_g.min[1]), arrondi(b.porte_g.max[2])] : null,
     demarrageS: arrondi(Math.max(...g.animations.find((a) => a.name === 'demarrage').samplers.map((x) => g.accessors[x.input].max[0]))),
     animations: g.animations.map((a) => a.name),
+    // Sur les 737, la roue rentrée reste visible : on ne cache pas les jambes principales.
+    trainCache: g.nodes.map((n) => n.name).filter((n) => (/^puits_/.test(n) || n === 'train_avant' || (/^train_/.test(n) && !f.startsWith('b737')))),
   };
 }
 writeFileSync(new URL('../src/carte/catalogue.json', import.meta.url), `{\n${Object.entries(catalogue).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n}\n`);

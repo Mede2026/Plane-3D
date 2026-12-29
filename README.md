@@ -20,6 +20,8 @@ Ouvre ensuite <http://localhost:5173>. Pour la démo sans données réelles : <h
 | `npm run build` | Prépare la version finale dans `dist/` |
 | `npm run dev -- --host` | Permet d'ouvrir le site sur ton iPhone (même Wi-Fi) |
 
+Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo&fps`.
+
 ## Où changer quoi
 
 | Pour changer... | Fichier |
@@ -28,6 +30,7 @@ Ouvre ensuite <http://localhost:5173>. Pour la démo sans données réelles : <h
 | Le modèle 3D de chaque type d'avion | `src/carte/modeles.ts` |
 | Train, volets, phares, moteurs | `src/mouvement/phases.ts` |
 | La nuit et le projecteur | `src/carte/eclairage.ts` |
+| La météo, la pluie et la neige | `src/donnees/meteo.ts`, `src/carte/precipitations.ts` |
 | La source des données | `src/donnees/source.ts` |
 | Le mouvement | `src/mouvement/trajectoire.ts` |
 | Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/relief.ts` |
@@ -42,7 +45,7 @@ De loin, tous les avions sont des icônes. Chaque modèle est téléchargé seul
 Pour ajouter ou remplacer des modèles :
 
 1. Mets les originaux dans un dossier, avec les sous-dossiers `avions-glb-leger`, `avions-glb` et `sol-et-effets`.
-2. `node scripts/optimiser-modeles.mjs CE_DOSSIER` : compresse les fichiers (deux fois plus légers, même forme).
+2. `node scripts/optimiser-modeles.mjs CE_DOSSIER` : compresse les fichiers (deux fois plus légers, même forme). La série légère est aussi regroupée : environ 78 pièces à dessiner par avion au lieu de 126.
 3. `npm run catalogue` : note les dimensions et les animations **présentes** dans chaque fichier.
 4. Ajoute le code du type (ex. `A20N`) dans `src/carte/modeles.ts`.
 
@@ -97,6 +100,7 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 - Les traînées blanches et la fumée des pneus sont simulées. Les véhicules au sol existent seulement dans la démo.
 - Les couleurs des modèles ne sont pas celles des vraies compagnies.
 - Les petits avions à hélice et les hélicoptères n'ont pas de modèle 3D : ils restent en icône.
+- La météo vient des bulletins METAR, publiés chaque heure ou quand le temps change. Sans le proxy Supabase, seul le bulletin de Montréal-Trudeau est lu, avec environ une heure de retard. La pluie et la neige s'affichent seulement sous les nuages.
 - Ne pas utiliser pour la navigation.
 
 ## Crédits et conditions
@@ -105,5 +109,6 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 - **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
 - **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS.
 - **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).
+- **Météo :** bulletins METAR publiés par [aviationweather.gov](https://aviationweather.gov) et [weather.gov](https://www.weather.gov) (NOAA).
 - **Relief :** [© Mapterhorn](https://mapterhorn.com/attribution), et en secours [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
 - **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), police B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).

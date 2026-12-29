@@ -27,10 +27,11 @@ interface Piste {
 /** Place les animations d'un modèle à l'instant voulu. Cesium ne recalcule que celles qui ont bougé. */
 export class Animateur {
   private pistes = new Map<string, Piste>();
+  private visibles = new Map<string, boolean>();
 
   constructor(
     private modele: Model,
-    private fiche: Pick<FicheModele, 'animations' | 'demarrageS'>,
+    private fiche: Pick<FicheModele, 'animations' | 'demarrageS' | 'trainCache'>,
   ) {
     modele.activeAnimations.animateWhilePaused = true;
   }
@@ -55,7 +56,22 @@ export class Animateur {
     this.pistes.delete(nom);
   }
 
+  /** Une pièce éteinte ou rentrée ne se voit pas : autant ne pas la dessiner. */
+  private montrer(cle: string, noms: string[], visible: boolean): void {
+    if (this.visibles.get(cle) === visible) return;
+    this.visibles.set(cle, visible);
+    for (const nom of noms) {
+      const n = this.modele.getNode(nom);
+      if (n) n.show = visible;
+    }
+  }
+
   appliquer(c: Commandes): void {
+    this.montrer('train', this.fiche.trainCache, c.train > 0);
+    this.montrer('phares', ['phares', 'phare_roulage'], c.phares > 0);
+    this.montrer('logo', ['logo'], c.logo > 0);
+    this.montrer('hublots', ['hublots_nuit'], c.hublots > 0);
+    this.montrer('portes', ['ouverture_portes', 'ouverture_soutes'], c.portes > 0);
     for (const [cle, nom, duree, repos] of POSES) this.placer(nom, (c[cle] as number) * duree, duree, repos * duree);
 
     // « demarrage » et « moteurs » font tourner les mêmes pièces : une seule des deux à la fois.

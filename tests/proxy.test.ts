@@ -45,6 +45,14 @@ describe('proxy Supabase', () => {
     }
     expect(b.appels).toHaveLength(0);
   });
+  it('donne la météo, sans la redemander avant 4 minutes', async () => {
+    const { b, demander } = banc(() => new Response('[{"icaoId":"CYUL"}]'));
+    for (let n = 0; n < 7; n++) {
+      expect(await (await demander('meteo=1')).json()).toEqual([{ icaoId: 'CYUL' }]);
+      b.t += 60_000;
+    }
+    expect(b.appels).toHaveLength(2);
+  });
   it('après un 429, se tait 30 secondes et sert la copie récente', async () => {
     let code = 200;
     const { b, demander } = banc(() => (code === 200 ? bonne() : new Response('', { status: 429 })));

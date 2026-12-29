@@ -11,14 +11,18 @@ import { chargerGeoide } from './carte/geoide';
 import { Decor } from './carte/decor';
 import { Eclairage } from './carte/eclairage';
 import { Effets } from './carte/effets';
+import { Precipitations } from './carte/precipitations';
+import { PhotosDevant } from './carte/photos-devant';
 import { Reperes } from './carte/reperes';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
+import { SuiviMeteo, resumer } from './donnees/meteo';
 import { Interrogation, type Statut } from './donnees/interrogation';
 import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Echelle } from './interface/echelle';
 import { Fiche } from './interface/fiche';
 import { PanneauPhoto } from './interface/photo';
+import { mesurer } from './interface/mesure';
 import { brancherRecherche } from './interface/recherche';
 import { Flotte } from './mouvement/flotte';
 
@@ -45,6 +49,9 @@ async function lancer(): Promise<void> {
   const eclairage = new Eclairage(carte, couche);
   const effets = new Effets(scene, couche);
   const decor = new Decor(scene);
+  const devant = new PhotosDevant();
+  const precipitations = new Precipitations(scene);
+  const meteo = new SuiviMeteo();
   const echelle = new Echelle($<HTMLCanvasElement>('echelle'));
 
   // Sélection et suivi
@@ -181,6 +188,17 @@ async function lancer(): Promise<void> {
     else boucle.demarrer();
   });
 
+  let brut = false;
+  $('meteo').onclick = () => (brut = !brut);
+  const ecrireMeteo = () => {
+    const v = poursuite.hex ? couche.trouver(poursuite.hex)?.avion.etat : null;
+    const b = meteo.pres(v?.lat ?? ZONE.lat, v?.lon ?? ZONE.lon);
+    const el = $('meteo');
+    el.hidden = !b;
+    const texte = b ? (brut ? b.brut : resumer(b)) : '';
+    if (el.textContent !== texte) el.textContent = texte;
+    if ($('resultats').hidden) document.documentElement.style.setProperty('--haut', `${document.querySelector<HTMLElement>('.haut')!.offsetHeight}px`);
+  };
   const ecrireStatut = () => {
     const el = $('statut');
     let nb = 0;
@@ -226,11 +244,21 @@ async function lancer(): Promise<void> {
     }
     effets.avancer(dt);
     decor.avancer(dt);
+    // En suivi, Cesium prépare aussi les cases voisines, juste hors de l'écran.
+    scene.globe.preloadSiblings = poursuite.hex !== null;
+    devant.avancer(poursuite.hex ? v : null, scene.drawingBufferHeight, t);
+    const lieu = poursuite.hex && v?.avion.etat ? v.avion.etat : null;
+    const cam = scene.camera.positionCartographic;
+    const bulletin = meteo.pres(lieu?.lat ?? CMath.toDegrees(cam.latitude), lieu?.lon ?? CMath.toDegrees(cam.longitude));
+    effets.pluie = bulletin?.pluie ?? 0;
+    eclairage.couvert = bulletin?.couvert ?? 0;
+    precipitations.avancer(dt, bulletin, cam.height, eclairage.nuit);
     eclairage.avancer(dt, flotte.horloge.reel(), poursuite.hex ? v : null);
     if (t > prochaineUi) {
       prochaineUi = t + 200;
       ecrireStatut();
       $('btn-nuit').setAttribute('aria-pressed', String(eclairage.nuit > 0.5));
+      ecrireMeteo();
       photo.calculer();
       photo.dessiner();
       const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : (photo.passages[0] ?? null);
@@ -245,8 +273,14 @@ async function lancer(): Promise<void> {
     avis('L’affichage 3D s’est arrêté', 'Recharge la page pour continuer.', false);
   });
 
-  demarrer(new URLSearchParams(location.search).has('demo'));
-  if (import.meta.env.DEV) Object.assign(window, { plane: { eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
+  const options = new URLSearchParams(location.search);
+  if (options.has('fps')) mesurer(scene, () => carte.resolutionScale);
+  demarrer(options.has('demo'));
+  // Garde les modèles et le moteur 3D dans le navigateur pour les prochaines visites.
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?v=${__VERSION_FICHIERS__}`).catch(() => {});
+  }
+  if (import.meta.env.DEV) Object.assign(window, { plane: { meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {

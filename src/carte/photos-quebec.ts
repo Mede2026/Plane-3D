@@ -40,6 +40,19 @@ export function format(p: Photos, x: number, y: number, z: number): 'jpg' | 'png
   return p.pleines[y >> (z - 10)]?.some(([a, b]) => cx >= a && cx <= b) ? 'jpg' : 'png';
 }
 
+/** Adresse de la photo qui couvre ce point, la même que celle demandée par la carte. */
+export function adressePhoto(lat: number, lon: number, z: number, dx = 0, dy = 0): string | null {
+  const p = PHOTOS.find(({ zone: [o, s, e, n] }) => lon > o && lon < e && lat > s && lat < n);
+  if (!p) return null;
+  const r = (lat * Math.PI) / 180;
+  const x = Math.floor(((lon + 180) / 360) * 2 ** z) + dx;
+  const y = Math.floor(((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * 2 ** z) + dy;
+  const f = format(p, x, y, z);
+  // Hors des cases vérifiées, la photo n'existe pas partout : on laisse la carte s'en occuper.
+  if (f !== 'jpg') return null;
+  return SERVICE.replaceAll('{annee}', String(p.annee)).replace('{z}', String(z)).replace('{y}', String(y)).replace('{x}', String(x)).replace('{format}', f);
+}
+
 /** Les photos tirent un peu vers le bleu : le béton redevient gris neutre. */
 function rechauffer(image: ImageBitmap): ImageBitmap {
   const toile = new OffscreenCanvas(image.width, image.height);

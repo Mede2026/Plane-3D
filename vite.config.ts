@@ -1,6 +1,8 @@
-import { cpSync, createReadStream, existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { type Plugin, defineConfig } from 'vite';
+import { URL_METEO } from './supabase/functions/avions/logique.ts';
 
 const CESIUM = join(import.meta.dirname, 'node_modules/cesium/Build/Cesium');
 const DOSSIERS = ['Workers', 'ThirdParty', 'Assets'];
@@ -26,14 +28,26 @@ function fichiersCesium(): Plugin {
   };
 }
 
-export default defineConfig({
+/** Change dès qu'un modèle ou Cesium change : les anciens fichiers gardés en mémoire sont alors jetés. */
+function version(): string {
+  const h = createHash('sha1').update(readFileSync(join(import.meta.dirname, 'package-lock.json')));
+  const dossier = join(import.meta.dirname, 'public/models');
+  for (const f of (readdirSync(dossier, { recursive: true }) as string[]).sort()) {
+    if (f.endsWith('.glb')) h.update(f).update(readFileSync(join(dossier, f)));
+  }
+  return h.digest('hex').slice(0, 10);
+}
+
+export default defineConfig(({ command }) => ({
+  define: { __VERSION_FICHIERS__: JSON.stringify(command === 'build' ? version() : 'dev') },
   base: './',
   plugins: [fichiersCesium()],
   build: { chunkSizeWarningLimit: 6000 },
   server: {
     proxy: {
       // adsb.fi n'autorise pas les autres sites à lire ses données (CORS) : Vite fait le relais.
+      '/api/meteo': { target: 'https://aviationweather.gov', changeOrigin: true, rewrite: () => new URL(URL_METEO).pathname + new URL(URL_METEO).search },
       '/api/adsb': { target: 'https://opendata.adsb.fi', changeOrigin: true, rewrite: (p) => p.replace('/api/adsb', '/api') },
     },
   },
-});
+}));
