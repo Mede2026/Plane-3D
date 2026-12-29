@@ -34,7 +34,8 @@ export class Eclairage {
   nuit = 0;
   /** Part du ciel couverte de nuages, de 0 à 1. */
   couvert = 0;
-  private ambiance = 0;
+  /** Nuit affichée : 0 de loin, pour garder la carte lisible. */
+  ambiance = 0;
   private sol = new Material({
     fabric: { type: 'NuitEtPhare', uniforms: { nuit: 0, puissance: 0, lampe: new Cartesian3(), direction: new Cartesian3(1, 0, 0) }, source: SOURCE },
   });

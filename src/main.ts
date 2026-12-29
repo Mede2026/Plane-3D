@@ -7,7 +7,7 @@ import { BoundingSphere, type Cartesian2, Cartesian3, Cartographic, HeadingPitch
 import { RAYON_NM, centreZone } from '../supabase/functions/avions/logique';
 import { ZONE } from './config';
 import { CoucheAvions } from './carte/avions';
-import { MOBILE, allerA, creerCarte, recentrer, regarde, zoomer } from './carte/carte';
+import { MOBILE, allerA, creerCarte, recentrer, regarde, surveillerQualite, zoomer } from './carte/carte';
 import { chargerGeoide } from './carte/geoide';
 import { Decor } from './carte/decor';
 import { Eclairage } from './carte/eclairage';
@@ -15,6 +15,9 @@ import { Effets } from './carte/effets';
 import { Precipitations } from './carte/precipitations';
 import { PhotosDevant } from './carte/photos-devant';
 import { Reperes } from './carte/reperes';
+import { Balises } from './carte/balises';
+import { Batiments } from './carte/batiments';
+import { Ombres } from './carte/ombres';
 import { Route } from './carte/route';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
@@ -40,6 +43,7 @@ function avis(titre: string, texte: string, demo: boolean): void {
 }
 
 async function lancer(): Promise<void> {
+  document.body.classList.toggle('mobile', MOBILE);
   const carte = creerCarte($('carte'));
   const { scene } = carte;
   recentrer(carte, true);
@@ -49,11 +53,15 @@ async function lancer(): Promise<void> {
   const flotte = new Flotte(geoide);
   const couche = new CoucheAvions(scene, flotte);
   const poursuite = new Poursuite(scene);
+  surveillerQualite(carte, () => poursuite.hex !== null);
   const eclairage = new Eclairage(carte, couche);
   const effets = new Effets(scene, couche);
   const decor = new Decor(scene);
   const devant = new PhotosDevant();
   const precipitations = new Precipitations(scene);
+  const batiments = new Batiments(scene);
+  const balises = new Balises(scene, batiments);
+  const ombres = new Ombres(scene, couche);
   const meteo = new SuiviMeteo();
   const echelle = new Echelle($<HTMLCanvasElement>('echelle'));
 
@@ -308,6 +316,14 @@ async function lancer(): Promise<void> {
     eclairage.couvert = bulletin?.couvert ?? 0;
     precipitations.avancer(dt, bulletin, cam.height, eclairage.nuit);
     eclairage.avancer(dt, flotte.horloge.reel(), poursuite.hex ? v : null);
+    batiments.nuit = eclairage.ambiance;
+    batiments.avancer(scene.camera, lieu ?? regarde(carte), t);
+    // Les vrais aéroports allument aussi leurs feux par mauvaise visibilité.
+    balises.actif = eclairage.ambiance > 0.3 || (bulletin?.visibiliteKm ?? 99) < 5;
+    balises.nuit = eclairage.ambiance > 0.3;
+    balises.avancer(scene.camera, t);
+    ombres.soleil = (1 - eclairage.ambiance) * (1 - 0.6 * (bulletin?.couvert ?? 0));
+    ombres.avancer();
     if (t > prochaineUi) {
       prochaineUi = t + 200;
       ecrireStatut();
@@ -320,6 +336,13 @@ async function lancer(): Promise<void> {
       if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible, v.choix);
       echelle.dessiner(couche.visuels.values(), couche.choisi);
     }
+  });
+  // iOS peut reprendre la mémoire vidéo d'un onglet en arrière-plan : on recharge au retour.
+  scene.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    const recharger = () => !document.hidden && location.reload();
+    if (document.hidden) document.addEventListener('visibilitychange', recharger);
+    else avis('L’affichage 3D s’est arrêté', 'Ton appareil manquait de mémoire. Recharge la page pour continuer.', false);
   });
   scene.renderError.addEventListener((_, e) => {
     console.error(e);
@@ -334,7 +357,7 @@ async function lancer(): Promise<void> {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?v=${__VERSION_FICHIERS__}`).catch(() => {});
   }
-  if (import.meta.env.DEV) Object.assign(window, { plane: { meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {

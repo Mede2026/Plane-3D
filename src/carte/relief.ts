@@ -96,3 +96,17 @@ export function creerRelief(): CustomHeightmapTerrainProvider {
     },
   });
 }
+
+/** Altitude du sol autour d'un point (case de 5 km), lue dans les mêmes images que le relief affiché. */
+export async function altitudesAutour(lat: number, lon: number): Promise<(lat: number, lon: number) => number> {
+  const z = ZOOM_MAX;
+  const enCase = (la: number, lo: number) => [((lo + 180) / 360) * 2 ** z, ((1 - Math.asinh(Math.tan((la * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z];
+  const [cx, cy] = enCase(lat, lon).map(Math.floor);
+  const h = await tuile(z, cx, cy);
+  return (la, lo) => {
+    if (!h) return 0;
+    const [x, y] = enCase(la, lo);
+    const borne = (v: number) => Math.min(COTE - 1, Math.max(0, Math.round(v * COTE)));
+    return h[borne(y - cy) * COTE + borne(x - cx)];
+  };
+}

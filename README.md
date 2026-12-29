@@ -32,6 +32,9 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | La ligne vers la destination | `src/carte/route.ts` |
 | Le modèle 3D de chaque type d'avion | `src/carte/modeles.ts` |
 | Train, volets, phares, moteurs | `src/mouvement/phases.ts` |
+| Les bâtiments 3D | `src/carte/batiments.ts` (affichage), `src/carte/batir.ts` (formes) |
+| Les lumières de piste | `src/carte/balises.ts` |
+| Les ombres au sol | `src/carte/ombres.ts` |
 | La nuit et le projecteur | `src/carte/eclairage.ts` |
 | La météo, la pluie et la neige | `src/donnees/meteo.ts`, `src/carte/precipitations.ts` |
 | La source des données | `src/donnees/source.ts` |
@@ -107,6 +110,9 @@ Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) s
 - Une seule zone est chargée à la fois : 250 milles nautiques (463 km) autour de l'endroit regardé ou de l'avion choisi. Tous les visiteurs partagent la limite d'adsb.fi : s'ils regardent des régions différentes, les mises à jour ralentissent.
 - Les photos précises couvrent le sud du Québec et les États-Unis. Ailleurs, le sol vient du satellite (10 m par pixel).
 - La destination vient de bases publiques de trajets : elle est probable, pas certaine.
+- Les bâtiments viennent d'OpenStreetMap : ceux que personne n'a dessinés manquent. Leurs fenêtres et leurs couleurs sont inventées.
+- Les pistes sont aux vraies positions, mais le détail de leurs lumières (rampe d'approche, PAPI) est un modèle type.
+- Sur téléphone, l'image passe à 30 par seconde après 3 secondes sans toucher l'écran, sauf quand on suit un avion : la batterie dure plus longtemps.
 - Ne pas utiliser pour la navigation.
 
 ## Crédits et conditions
@@ -116,5 +122,7 @@ Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) s
 - **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS.
 - **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).
 - **Météo :** bulletins METAR publiés par [aviationweather.gov](https://aviationweather.gov) et [weather.gov](https://www.weather.gov) (NOAA).
+- **Bâtiments et voies de circulation :** [OpenFreeMap](https://openfreemap.org) [© OpenMapTiles](https://www.openmaptiles.org/) Data from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
+- **Pistes :** [OurAirports](https://ourairports.com/data/) (domaine public). Pour les mettre à jour : `node scripts/creer-pistes.mjs DOSSIER`, avec `airports.csv` et `runways.csv`.
 - **Relief :** [© Mapterhorn](https://mapterhorn.com/attribution), et en secours [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
 - **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), police B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).

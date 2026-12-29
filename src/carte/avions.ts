@@ -68,6 +68,10 @@ interface VisuelInterne extends Visuel {
   attente: Pion | null;
   type: string | null;
   neuf: boolean;
+  /** Temps écoulé depuis son dernier calcul, en secondes. */
+  attendu: number;
+  /** Vrai s'il est calculé à cette image. */
+  tour: boolean;
 }
 
 export class CoucheAvions {
@@ -81,6 +85,7 @@ export class CoucheAvions {
   private enRoute = new Set<string>();
   private echecs = new Map<string, number>();
   private prochainTri = 0;
+  private image = 0;
   /** Pixels réels par pixel affiché. */
   private pixels = 1;
   choisi: string | null = null;
@@ -185,13 +190,14 @@ export class CoucheAvions {
         outlineColor: Color.fromCssColorString('#07121c').withAlpha(0.9), outlineWidth: 6, fillColor: Color.WHITE,
         pixelOffset: new Cartesian2(0, 20), verticalOrigin: VerticalOrigin.TOP, disableDepthTestDistance: 400_000,
       }),
-      texte: '', tangage: 0, roulis: 0, solM: 0, solVu: -1e9, en3d: false, melange: 0, pion: null, neuf: true,
+      texte: '', tangage: 0, roulis: 0, solM: 0, solVu: -1e9, en3d: false, melange: 0, pion: null, neuf: true, attendu: 0, tour: true,
     };
   }
 
   /** Une fois par image. `dt` en secondes. */
   avancer(dt: number, maintenant: number): void {
     const cam = this.scene.camera.positionWC;
+    this.image++;
     this.pixels = this.scene.drawingBufferWidth / Math.max(1, this.scene.canvas.clientWidth);
     for (const [id, v] of this.visuels) {
       if (this.flotte.avions.has(id)) continue;
@@ -205,14 +211,22 @@ export class CoucheAvions {
       if (!a.etat) continue;
       let v = this.visuels.get(a.id);
       if (!v) this.visuels.set(a.id, (v = this.creer(a)));
-      this.placer(v, dt, maintenant, cam);
+      v.attendu += dt;
+      // De loin, un avion bouge de moins d'un pixel par image : on le calcule à tour de rôle.
+      const rythme = v.neuf || a.hex === this.choisi || v.distance < 40_000 ? 1 : v.distance < 200_000 ? 3 : 6;
+      v.tour = (a.id + this.image) % rythme === 0;
+      if (v.tour) this.placer(v, v.attendu, maintenant, cam);
     }
     if (maintenant > this.prochainTri) {
       this.prochainTri = maintenant + 300;
       this.trier();
     }
     this.icones.preparer(this.scene.camera);
-    for (const v of this.visuels.values()) if (!v.neuf) this.dessiner(v, dt);
+    for (const v of this.visuels.values()) {
+      if (v.neuf || !v.tour) continue;
+      this.dessiner(v, v.attendu);
+      v.attendu = 0;
+    }
     this.trainees.choisi = this.trouver(this.choisi)?.avion.id ?? null;
     this.trainees.avancer(maintenant, this.positionsTraces());
     this.dessinerAplomb();

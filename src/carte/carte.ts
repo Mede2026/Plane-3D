@@ -23,6 +23,10 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
 
   const carte = new CesiumWidget(conteneur, {
     baseLayer: images,
+    // La vue 2D n'existe pas ici : moins de mémoire et de calcul.
+    scene3DOnly: true,
+    // Rien d'assez transparent ici pour justifier ce tri : trois images de travail en moins.
+    orderIndependentTranslucency: false,
     terrainProvider: creerRelief(),
     // Les crédits obligatoires sont affichés par notre propre barre (voir index.html).
     creditContainer: document.createElement('div'),
@@ -71,7 +75,6 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   c.inertiaSpin = 0.92;
   c.inertiaZoom = 0.85;
 
-  surveillerQualite(carte);
   return carte;
 }
 
@@ -133,7 +136,7 @@ export function recentrer(carte: CesiumWidget, arrivee = false): void {
 }
 
 /** Garde une image fluide : baisse la netteté si l'appareil n'arrive pas à suivre. */
-function surveillerQualite(carte: CesiumWidget): void {
+export function surveillerQualite(carte: CesiumWidget, occupe: () => boolean): void {
   const dprMax = MOBILE ? 1.75 : 2;
   const mini = Math.min(1, 1 / devicePixelRatio);
   let echelle = Math.min(1, dprMax / devicePixelRatio);
@@ -142,11 +145,21 @@ function surveillerQualite(carte: CesiumWidget): void {
   let images = 0;
   let debut = performance.now();
   let lent = 0;
+  let touche = performance.now();
+  for (const nom of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(nom, () => (touche = performance.now()), { passive: true });
   document.addEventListener('visibilitychange', () => {
     images = 0;
     debut = performance.now();
   });
   carte.scene.postRender.addEventListener(() => {
+    // Sur téléphone, 30 images par seconde suffisent quand on regarde sans toucher : la batterie dure plus longtemps.
+    const repos = MOBILE && !occupe() && performance.now() - touche > 3000;
+    if (repos !== (carte.targetFrameRate === 30)) {
+      carte.targetFrameRate = (repos ? 30 : undefined) as number;
+      images = 0;
+      debut = performance.now();
+    }
+    if (repos) return;
     images++;
     const t = performance.now() - debut;
     if (t < 2000) return;

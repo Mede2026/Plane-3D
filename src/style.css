@@ -172,6 +172,12 @@ h1 span { color: var(--or); margin-left: 2px; }
 #credits dt { margin-top: 14px; font-weight: 700; }
 #credits dd { color: var(--doux); font-size: 13px; }
 
+/* Téléphones et tablettes : le flou derrière les panneaux oblige Safari à refaire la carte à chaque image. */
+.mobile .verre { background: rgb(9 24 36 / 0.86); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
+.mobile .vignette { background: linear-gradient(rgb(4 11 18 / 0.45), transparent 16%, transparent 84%, rgb(4 11 18 / 0.55)); }
+.mobile .statut i { animation: none !important; }
+#btn-photo { white-space: nowrap; }
+
 @media (max-width: 700px) {
   :root { --marge: 10px; }
   .haut { width: min(264px, calc(100vw - 20px)); }
@@ -184,7 +190,7 @@ h1 span { color: var(--or); margin-left: 2px; }
   #fiche .mesures dt { font-size: 10px; }
   #fiche .mesures dd { font-size: 12.5px; }
   .echelle { width: 58px; height: 34dvh; right: calc(8px + env(safe-area-inset-right)); top: 42%; }
-  .outils { left: var(--marge); right: var(--marge); bottom: calc(84px + env(safe-area-inset-bottom)); justify-content: flex-end; }
+  .outils { gap: 6px; left: var(--marge); right: var(--marge); bottom: calc(84px + env(safe-area-inset-bottom)); justify-content: flex-end; }
   #btn-photo { margin-right: auto; }
   .fiche-ouverte .outils { bottom: auto; top: calc(var(--marge) + env(safe-area-inset-top)); left: auto; flex-direction: column; }
   .fiche-ouverte .outils #btn-photo, .fiche-ouverte .outils #btn-demo, .fiche-ouverte .echelle { display: none; }
@@ -197,6 +203,17 @@ h1 span { color: var(--or); margin-left: 2px; }
 }
 @media (max-height: 640px) and (min-width: 701px) {
   .echelle { display: none; }
+}
+/* iPhone couché */
+@media (max-height: 480px) and (min-width: 701px) {
+  :root { --marge: 8px; }
+  .fiche { top: calc(var(--marge) + env(safe-area-inset-top)); left: auto; right: calc(var(--marge) + env(safe-area-inset-right)); max-height: calc(100dvh - 46px); }
+  .fiche-ouverte .outils { right: calc(284px + env(safe-area-inset-right)); }
+  .fiche-ouverte .outils #btn-photo, .fiche-ouverte .outils #btn-demo { display: none; }
+  .bandeau-demo { padding: 5px 10px; font-size: 11px; }
+  .credits { font-size: 9px; }
+  .credits button { order: 1; }
+  .credits span:nth-child(n + 2) { order: 2; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
