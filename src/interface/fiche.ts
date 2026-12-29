@@ -1,3 +1,4 @@
+import { CATALOGUE, type ChoixModele } from '../carte/modeles';
 import { rvb } from '../carte/couleurs';
 import { type Infos, chargerInfos } from '../donnees/infos';
 import type { Releve } from '../donnees/types';
@@ -30,6 +31,7 @@ export class Fiche {
       <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
       <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
       <p class="proche" hidden></p>
+      <p class="approche" hidden></p>
       <p class="perdu" hidden>Signal perdu : aucune antenne ne capte cet avion en ce moment. C’est fréquent près du sol.</p>
       <div class="deux"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
         <button type="button" class="bouton plus" aria-expanded="false">Plus d’infos</button></div>
@@ -47,10 +49,14 @@ export class Fiche {
     };
   }
 
-  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean): void {
+  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean, choix: ChoixModele | null): void {
     this.el.style.setProperty('--teinte', `rgb(${rvb(r.auSol ? 0 : altM).join(' ')})`);
     this.el.hidden = false;
     this.q('.perdu').hidden = visible;
+    const approche = this.q('.approche');
+    approche.hidden = choix?.exact === true;
+    const texte = choix ? `Modèle 3D semblable : ${CATALOGUE[choix.fichier].nom}` : 'Pas de modèle 3D pour ce type d’avion.';
+    if (approche.textContent !== texte) approche.textContent = texte;
     const proche = this.q('.proche');
     proche.hidden = !passage || passage.quandMs < maintenant - 3000;
     if (passage) proche.textContent = `Passe près de toi à ${heureExacte(passage.quandMs)} (${rebours(passage.quandMs - maintenant)})`;

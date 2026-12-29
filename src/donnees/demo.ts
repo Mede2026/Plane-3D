@@ -15,21 +15,32 @@ interface Faux {
   route: number;
   vz: number;
   virage: number;
-  plan: 'croisiere' | 'attente' | 'montee' | 'approche' | 'roulage';
+  plan: 'croisiere' | 'attente' | 'montee' | 'approche' | 'roulage' | 'escale' | 'depart';
+  /** Secondes depuis l'arrivée de cet avion dans la démo. */
+  age: number;
   dernier: Releve | null;
 }
 
+const A320NEO: [string, string] = ['A20N', 'AIRBUS A-320neo'];
 const TYPES: [string, string][] = [
   ['A320', 'AIRBUS A-320'],
   ['A321', 'AIRBUS A-321'],
   ['BCS3', 'AIRBUS A-220-300'],
   ['B738', 'BOEING 737-800'],
   ['E75L', 'EMBRAER E-175'],
+  ['DH8D', 'DE HAVILLAND DHC-8-400'],
+  ['B77W', 'BOEING 777-300ER'],
+  ['B789', 'BOEING 787-9'],
 ];
 const M = 111_195;
 /** Seuil de la piste 24R de Montréal-Trudeau (approximatif). */
 const PISTE = { lat: 45.4835, lon: -73.7365, route: 223 };
 const ALT_PISTE = 34;
+/** Place de stationnement libre sur la photo aérienne de Montréal-Trudeau. */
+export const ESCALE = { lat: 45.460745, lon: -73.747778, cap: 181 };
+/** Bout est de l'ancienne piste 28, pour montrer un départ complet. */
+const DEPART = { lat: 45.463335, lon: -73.743793, route: 267.6 };
+const ATTENTE_DEPART_S = 14;
 
 /** Hasard reproductible : la démo est toujours la même. */
 function hasard(graine: number): () => number {
@@ -47,12 +58,14 @@ export class Demo {
 
   constructor(private maintenant: () => number = Date.now) {
     this.t = maintenant();
-    const plans: Faux['plan'][] = ['approche', 'approche', 'approche', 'roulage', 'attente', 'attente', 'montee', 'montee', 'montee'];
+    const plans: Faux['plan'][] = ['approche', 'approche', 'approche', 'roulage', 'attente', 'attente', 'montee', 'montee', 'montee', 'escale', 'depart'];
     for (let n = 0; n < 34; n++) this.avions.push(this.creer(n, plans[n] ?? 'croisiere', true));
   }
 
   private creer(n: number, plan: Faux['plan'], debut: boolean): Faux {
-    const base = { n, type: TYPES[n % TYPES.length], plan, virage: 0, vz: 0, dernier: null };
+    const base = { n, type: n === 0 || plan === 'escale' || plan === 'depart' ? A320NEO : TYPES[n % TYPES.length], plan, virage: 0, vz: 0, age: 0, dernier: null };
+    if (plan === 'escale') return { ...base, lat: ESCALE.lat, lon: ESCALE.lon, alt: ALT_PISTE, v: 0, route: ESCALE.cap };
+    if (plan === 'depart') return { ...base, ...DEPART, alt: ALT_PISTE, v: 0 };
     if (plan === 'approche') {
       const d = debut ? 6_000 + (n % 3) * 9_000 : 30_000;
       const inv = (PISTE.route + 180) * RAD;
@@ -88,7 +101,14 @@ export class Demo {
   }
 
   private avancer(a: Faux, dt: number): Faux {
-    if (a.plan === 'croisiere') {
+    a.age += dt;
+    if (a.plan === 'escale') return a;
+    if (a.plan === 'depart') {
+      // Démarrage, roulement, décollage, puis montée comme les autres.
+      if (a.age > ATTENTE_DEPART_S) a.v = Math.min(noeudsVersMs(250), a.v + (a.alt > ALT_PISTE + 1 ? 0.8 : a.age < ATTENTE_DEPART_S + 28 ? 0.12 : 2.1) * dt);
+      if (a.v > noeudsVersMs(142)) a.vz = Math.min(piedsMinVersMs(2300), a.vz + 1.8 * dt);
+      if (a.alt > piedsVersMetres(9_000)) return this.creer(a.n, 'depart', false);
+    } else if (a.plan === 'croisiere') {
       if (this.r() < 0.012 * dt) a.virage = a.virage ? 0 : (this.r() - 0.5) * 1.6;
     } else if (a.plan === 'montee') {
       if (a.alt > piedsVersMetres(33_000)) a.vz = Math.max(0, a.vz - 0.4 * dt);
@@ -137,6 +157,7 @@ export class Demo {
     const gps = a.alt - 32;
     return {
       hex: `demo${a.n}${a.plan === 'approche' ? 'a' : ''}`,
+      escale: a.plan === 'escale',
       indicatif: `DEMO${String(a.n + 1).padStart(2, '0')}`,
       type: a.type[0],
       description: a.type[1],

@@ -8,6 +8,9 @@ import { ZONE } from './config';
 import { CoucheAvions } from './carte/avions';
 import { MOBILE, creerCarte, recentrer, zoomer } from './carte/carte';
 import { chargerGeoide } from './carte/geoide';
+import { Decor } from './carte/decor';
+import { Eclairage } from './carte/eclairage';
+import { Effets } from './carte/effets';
 import { Reperes } from './carte/reperes';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
@@ -39,6 +42,9 @@ async function lancer(): Promise<void> {
   const flotte = new Flotte(geoide);
   const couche = new CoucheAvions(scene, flotte);
   const poursuite = new Poursuite(scene);
+  const eclairage = new Eclairage(carte, couche);
+  const effets = new Effets(scene, couche);
+  const decor = new Decor(scene);
   const echelle = new Echelle($<HTMLCanvasElement>('echelle'));
 
   // Sélection et suivi
@@ -135,6 +141,7 @@ async function lancer(): Promise<void> {
     fiche.suivi(false);
     recentrer(carte);
   };
+  $('btn-nuit').onclick = () => (eclairage.choix = eclairage.nuit <= 0.5);
   $('btn-credits').onclick = () => $<HTMLDialogElement>('credits').showModal();
 
   // Données : en direct ou démo
@@ -147,6 +154,7 @@ async function lancer(): Promise<void> {
     flotte.vider();
     couche.vider();
     demo = modeDemo;
+    decor.actif = demo;
     $('demo').hidden = !demo;
     $('avis').hidden = true;
     const b = $('btn-demo');
@@ -201,6 +209,7 @@ async function lancer(): Promise<void> {
     const dt = Math.min(0.25, (t - avant) / 1000);
     avant = t;
     flotte.avancer(dt);
+    couche.suivi = poursuite.hex;
     couche.avancer(dt, t);
 
     const v = couche.trouver(couche.choisi);
@@ -215,14 +224,18 @@ async function lancer(): Promise<void> {
       }
       poursuite.avancer(v, dt);
     }
+    effets.avancer(dt);
+    decor.avancer(dt);
+    eclairage.avancer(dt, flotte.horloge.reel(), poursuite.hex ? v : null);
     if (t > prochaineUi) {
       prochaineUi = t + 200;
       ecrireStatut();
+      $('btn-nuit').setAttribute('aria-pressed', String(eclairage.nuit > 0.5));
       photo.calculer();
       photo.dessiner();
       const passage = couche.choisi ? photo.de(couche.choisi) : $('photo').hidden ? null : (photo.passages[0] ?? null);
       reperes.montrer(photo.lieu, passage);
-      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible);
+      if (v?.avion.etat) fiche.montrer(v.avion.etat.releve, v.altitude, passage, flotte.horloge.reel(), v.avion.etat.visible, v.choix);
       echelle.dessiner(couche.visuels.values(), couche.choisi);
     }
   });
@@ -233,7 +246,7 @@ async function lancer(): Promise<void> {
   });
 
   demarrer(new URLSearchParams(location.search).has('demo'));
-  if (import.meta.env.DEV) Object.assign(window, { plane: { carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {

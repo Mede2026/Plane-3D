@@ -1,22 +1,33 @@
 import {
   Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRoll, type Label,
-  LabelCollection, LabelStyle, Material, Matrix4, Model, type Polyline, PolylineCollection, Quaternion, type Scene,
+  LabelCollection, LabelStyle, Material, Matrix4, Model, type Polyline, PolylineCollection, type Scene,
   SceneTransforms, Transforms, VerticalOrigin,
 } from 'cesium';
-import { MODELES, type ReglageModele } from '../config';
 import { RAD, borner, ecart, normaliser } from '../mouvement/angles';
 import type { Avion, Flotte } from '../mouvement/flotte';
+import { Phases } from '../mouvement/phases';
 import { MOBILE } from './carte';
 import { couleur } from './couleurs';
+import { Animateur } from './animateur';
+import { CATALOGUE, type ChoixModele, type FicheModele, choisirModele } from './modeles';
 import { Trainees } from './trainees';
 
-const MODELES_MAX = MOBILE ? 10 : 28;
+/** Chaque avion compte environ 120 pièces à dessiner : on limite le nombre. */
+const MODELES_MAX = MOBILE ? 5 : 14;
+const RESERVE = MOBILE ? 3 : 8;
 /** Entre 3D et icône, deux distances différentes évitent les clignotements. */
 const PRES = 3_000;
 const LOIN = 4_000;
 const TAILLE_MIN = 38;
+const UN = new Cartesian3(1, 1, 1);
 const TAILLE_ICONE = MOBILE ? 36 : 40;
-const URL_ICONE = 'models/icone.glb';
+const URL_ICONE = 'icone';
+
+interface Pion {
+  url: string;
+  modele: Model;
+  animateur: Animateur;
+}
 
 export interface Visuel {
   avion: Avion;
@@ -26,6 +37,15 @@ export interface Visuel {
   cap: number;
   distance: number;
   repere: Matrix4;
+  /** Position et attitude du modèle 3D. */
+  matrice: Matrix4;
+  tangage: number;
+  roulis: number;
+  solM: number;
+  choix: ChoixModele | null;
+  phases: Phases;
+  /** Vrai si le modèle 3D est affiché. */
+  readonly en3d: boolean;
 }
 
 interface VisuelInterne extends Visuel {
@@ -33,14 +53,14 @@ interface VisuelInterne extends Visuel {
   icone: Model | null;
   etiquette: Label;
   texte: string;
-  tangage: number;
-  roulis: number;
-  solM: number;
   solVu: number;
   en3d: boolean;
   /** 0 = icône, 1 = modèle 3D. */
   melange: number;
-  modele: Model | null;
+  pion: Pion | null;
+  /** Modèle en préparation, qui remplacera `pion`. */
+  attente: Pion | null;
+  type: string | null;
   neuf: boolean;
 }
 
@@ -51,14 +71,18 @@ export class CoucheAvions {
   private etiquettes: LabelCollection;
   private lignes = new PolylineCollection();
   private aplomb: Polyline;
-  private libres: Model[] = [];
+  private libres: Pion[] = [];
+  private enRoute = new Set<string>();
+  private echecs = new Map<string, number>();
   private iconesEnRoute = 0;
-  private nbModeles = 0;
-  private reglage: ReglageModele | null = null;
   private prochainTri = 0;
   /** Pixels réels par pixel affiché. */
   private pixels = 1;
   choisi: string | null = null;
+  /** Avion suivi par la caméra : le seul en modèle détaillé. */
+  suivi: string | null = null;
+  /** 0 = jour, 1 = nuit. */
+  nuit = 0;
 
   constructor(
     private scene: Scene,
@@ -71,36 +95,11 @@ export class CoucheAvions {
       show: false, width: 1.2, positions: [Cartesian3.ZERO, Cartesian3.UNIT_X],
       material: Material.fromType('Color', { color: Color.WHITE.withAlpha(0.45) }),
     });
-    void this.preparerModeles();
   }
 
-  /** Prend a320.glb s'il est là, sinon l'avion temporaire. */
-  private async preparerModeles(): Promise<void> {
-    for (const r of MODELES) {
-      try {
-        // Un serveur peut répondre « page d'accueil » pour un fichier absent : on vérifie la signature.
-        const rep = await fetch(import.meta.env.BASE_URL + r.url, { headers: { Range: 'bytes=0-3' } });
-        if (!rep.ok) continue;
-        const lecteur = rep.body!.getReader();
-        const { value } = await lecteur.read();
-        void lecteur.cancel();
-        if (!value || String.fromCharCode(...value.slice(0, 4)) !== 'glTF') continue;
-        const essai = await this.creerModele(r);
-        this.libres.push(essai);
-        this.nbModeles = 1;
-        this.reglage = r;
-        return;
-      } catch (e) {
-        console.warn(`Modèle illisible : ${r.url}`, e);
-      }
-    }
-    console.warn('Aucun modèle 3D : les avions restent en icônes.');
-  }
-
-  private async creerModele(r: ReglageModele): Promise<Model> {
+  private async creerModele(url: string): Promise<Model> {
     const m = await Model.fromGltfAsync({
-      url: import.meta.env.BASE_URL + r.url,
-      scale: r.echelle,
+      url: `${import.meta.env.BASE_URL}models/${url}.glb`,
       minimumPixelSize: TAILLE_MIN,
       show: false,
       allowPicking: false,
@@ -110,31 +109,60 @@ export class CoucheAvions {
     return m;
   }
 
-  private prendreModele(): Model | null {
-    const m = this.libres.pop();
-    if (m) return m;
-    if (this.reglage && this.nbModeles < MODELES_MAX) {
-      this.nbModeles++;
-      this.creerModele(this.reglage).then(
-        (n) => this.libres.push(n),
-        () => this.nbModeles--,
-      );
-    }
+  /** Un modèle libre de ce fichier, ou `null` le temps qu'il se télécharge. */
+  private prendreModele(url: string, fiche: FicheModele): Pion | null {
+    const i = this.libres.findIndex((p) => p.url === url);
+    if (i >= 0) return this.libres.splice(i, 1)[0];
+    if (this.enRoute.has(url) || this.enRoute.size >= 3 || (this.echecs.get(url) ?? 0) >= 3) return null;
+    this.enRoute.add(url);
+    this.creerModele(url)
+      .then(
+        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche) }),
+        (e) => {
+          this.echecs.set(url, (this.echecs.get(url) ?? 0) + 1);
+          console.warn(`Modèle illisible : ${url}`, e);
+        },
+      )
+      .finally(() => this.enRoute.delete(url));
     return null;
   }
 
+  private rendrePion(p: Pion): void {
+    p.modele.show = false;
+    this.libres.push(p);
+    // La mémoire vidéo est limitée : on n'en garde que quelques-uns en réserve.
+    while (this.libres.length > RESERVE) this.scene.primitives.remove(this.libres.shift()!.modele);
+  }
+
   private rendreModele(v: VisuelInterne): void {
-    if (!v.modele) return;
-    v.modele.show = false;
-    this.libres.push(v.modele);
-    v.modele = null;
+    if (v.pion) this.rendrePion(v.pion);
+    v.pion = null;
+  }
+
+  /** Modèle détaillé pour l'avion suivi, léger pour les autres. L'ancien reste jusqu'à l'arrivée du nouveau. */
+  private choisirPion(v: VisuelInterne): void {
+    const { choix } = v;
+    if (!choix) return;
+    const url = `${v.avion.hex === this.suivi ? 'detaille' : 'leger'}/${choix.fichier}`;
+    if (v.pion?.url === url) return;
+    const nouveau = v.attente?.url === url ? v.attente : this.prendreModele(url, CATALOGUE[choix.fichier]);
+    if (v.attente && v.attente !== nouveau) this.rendrePion(v.attente);
+    v.attente = null;
+    if (!nouveau) return;
+    if (v.pion && !nouveau.modele.ready) {
+      // Cesium prépare seulement les modèles visibles : il attend, transparent, à la bonne place.
+      v.attente = nouveau;
+      return;
+    }
+    this.rendreModele(v);
+    v.pion = nouveau;
   }
 
   private demanderIcone(v: VisuelInterne): void {
     v.icone = this.iconesLibres.pop() ?? null;
     if (v.icone || this.iconesEnRoute >= this.visuels.size) return;
     this.iconesEnRoute++;
-    this.creerModele({ url: URL_ICONE, echelle: 1, correctionCap: 0, hauteurOrigine: 0 })
+    this.creerModele(URL_ICONE)
       .then((m) => this.iconesLibres.push(m), (e) => console.warn('Icône illisible', e))
       .finally(() => this.iconesEnRoute--);
   }
@@ -153,7 +181,11 @@ export class CoucheAvions {
   }
 
   private creer(avion: Avion): VisuelInterne {
+    const r = avion.etat!.releve;
+    const choix = choisirModele(r);
+    const fiche = CATALOGUE[choix?.fichier ?? 'a320neo'];
     return {
+      choix, type: r.type, phases: new Phases(fiche.rayonRoue, fiche.demarrageS), matrice: new Matrix4(), attente: null,
       avion, position: new Cartesian3(), hauteur: 0, altitude: 0, cap: 0, distance: Infinity, repere: new Matrix4(),
       icone: null,
       etiquette: this.etiquettes.add({
@@ -161,7 +193,7 @@ export class CoucheAvions {
         outlineColor: Color.fromCssColorString('#07121c').withAlpha(0.9), outlineWidth: 6, fillColor: Color.WHITE,
         pixelOffset: new Cartesian2(0, 20), verticalOrigin: VerticalOrigin.TOP, disableDepthTestDistance: 400_000,
       }),
-      texte: '', tangage: 0, roulis: 0, solM: 0, solVu: -1e9, en3d: false, melange: 0, modele: null, neuf: true,
+      texte: '', tangage: 0, roulis: 0, solM: 0, solVu: -1e9, en3d: false, melange: 0, pion: null, neuf: true,
     };
   }
 
@@ -173,7 +205,7 @@ export class CoucheAvions {
       if (this.flotte.avions.has(id)) continue;
       this.rendreIcone(v);
       this.etiquettes.remove(v.etiquette);
-      this.rendreModele(v);
+      this.rendreTout(v);
       this.trainees.retirer(id);
       this.visuels.delete(id);
     }
@@ -195,6 +227,12 @@ export class CoucheAvions {
 
   private *positionsTraces(): Generator<[number, Cartesian3, number]> {
     for (const v of this.visuels.values()) if (v.avion.opacite > 0.3) yield [v.avion.id, v.position, v.altitude];
+  }
+
+  private rendreTout(v: VisuelInterne): void {
+    this.rendreModele(v);
+    if (v.attente) this.rendrePion(v.attente);
+    v.attente = null;
   }
 
   private placer(v: VisuelInterne, dt: number, maintenant: number, cam: Cartesian3): void {
@@ -221,6 +259,14 @@ export class CoucheAvions {
     Cartesian3.fromDegrees(e.lon, e.lat, v.hauteur, undefined, v.position);
     v.distance = Cartesian3.distance(cam, v.position);
     v.neuf = false;
+
+    if (e.releve.type !== v.type) {
+      v.type = e.releve.type;
+      v.choix = choisirModele(e.releve);
+    }
+    // Loin du sol, l'altitude suffit ; près du sol, on mesure depuis le relief affiché.
+    const hauteur = Math.max(0, v.hauteur - (v.solVu < 0 ? 0 : v.solM));
+    v.phases.avancer({ sol: e.sol, hauteur, vitesse: e.vitesse, montee: e.releve.monteeMs ?? 0, nuit: this.nuit, escale: e.releve.escale }, dt);
   }
 
   /** Choisit les modèles 3D (les plus proches) et les étiquettes qui ne se chevauchent pas. */
@@ -229,19 +275,21 @@ export class CoucheAvions {
     let n = 0;
     for (const v of tous) {
       const choisi = v.avion.hex === this.choisi;
-      const limite = (v.modele ? LOIN : PRES) * (choisi ? 2 : 1);
-      const veut = v.distance < limite && n < MODELES_MAX && v.avion.opacite > 0;
+      const limite = (v.pion ? LOIN : PRES) * (choisi ? 2 : 1);
+      const veut = v.distance < limite && n < MODELES_MAX && v.choix !== null && v.avion.opacite > 0;
       if (veut) {
         n++;
-        v.modele ??= this.prendreModele();
-      } else if (v.modele && v.melange === 0) this.rendreModele(v);
-      v.en3d = veut && v.modele !== null && v.modele.ready;
+        this.choisirPion(v);
+      } else if (v.melange === 0) this.rendreTout(v);
+      v.en3d = veut && v.pion !== null && v.pion.modele.ready;
     }
 
     const boites: [number, number][] = [];
     const placees = tous.sort((a, b) => Number(b.avion.hex === this.choisi) - Number(a.avion.hex === this.choisi));
     for (const v of placees) {
-      const p = v.distance < (MOBILE ? 170_000 : 210_000) ? this.ecran(v) : null;
+      // Inutile d'écrire son nom sur l'avion qu'on regarde de près.
+      const nomme = v.distance < (MOBILE ? 170_000 : 210_000) && !(v.avion.hex === this.suivi && v.distance < 900);
+      const p = nomme ? this.ecran(v) : null;
       const texte = v.avion.etat?.releve.indicatif ?? '';
       const libre = p && texte && !boites.some(([x, y]) => Math.abs(x - p.x) < 72 && Math.abs(y - p.y) < 34);
       v.etiquette.show = Boolean(libre);
@@ -254,11 +302,13 @@ export class CoucheAvions {
   private dessiner(v: VisuelInterne, dt: number): void {
     const { avion, position } = v;
     const choisi = avion.hex === this.choisi;
-    const but = v.modele && v.en3d ? 1 : 0;
+    const but = v.pion && v.en3d ? 1 : 0;
     v.melange = borner(v.melange + (but ? dt : -dt) / 0.35, 0, 1);
     const op = avion.opacite;
 
-    const hpr = new HeadingPitchRoll((v.cap - 90) * RAD, v.tangage * RAD, v.roulis * RAD);
+    // Dans les derniers mètres, c'est l'animation « arrondi » qui lève le nez, autour des roues.
+    const { c } = v.phases;
+    const hpr = new HeadingPitchRoll((v.cap - 90) * RAD, v.tangage * (1 - c.arrondi) * RAD, v.roulis * RAD);
     Transforms.eastNorthUpToFixedFrame(position, undefined, v.repere);
 
     const opIcone = op * (1 - v.melange);
@@ -276,28 +326,24 @@ export class CoucheAvions {
       }
     }
 
-    const m = v.modele;
-    if (m) {
-      m.show = op * v.melange > 0.01;
-      if (m.show) {
-        const r = this.reglage!;
-        const q = Transforms.headingPitchRollQuaternion(position, hpr);
-        if (r.correctionCap) {
-          Quaternion.multiply(q, Quaternion.fromAxisAngle(Cartesian3.UNIT_Z, -r.correctionCap * RAD), q);
-        }
-        Matrix4.fromTranslationQuaternionRotationScale(position, q, new Cartesian3(1, 1, 1), m.modelMatrix);
-        if (r.hauteurOrigine) {
-          Matrix4.multiplyByTranslation(m.modelMatrix, new Cartesian3(0, 0, r.hauteurOrigine), m.modelMatrix);
-        }
-        m.minimumPixelSize = TAILLE_MIN * this.pixels;
-        m.color = Color.WHITE.withAlpha(op * v.melange);
-      }
-    }
+    Matrix4.fromTranslationQuaternionRotationScale(position, Transforms.headingPitchRollQuaternion(position, hpr), UN, v.matrice);
+    if (v.pion) this.poserModele(v.pion, v, op * v.melange);
+    if (v.attente) this.poserModele(v.attente, v, 0.004);
     if (v.etiquette.show) {
       v.etiquette.position = position;
       v.etiquette.fillColor = Color.WHITE.withAlpha(op * (choisi ? 1 : 0.86));
     }
     this.trainees.noter(avion.id, position, v.altitude, op);
+  }
+
+  private poserModele({ modele, animateur }: Pion, v: VisuelInterne, opacite: number): void {
+    // Un modèle pas encore prêt doit rester « visible » pour que Cesium termine son chargement.
+    modele.show = opacite > 0.001 || !modele.ready;
+    if (!modele.show) return;
+    Matrix4.clone(v.matrice, modele.modelMatrix);
+    modele.minimumPixelSize = TAILLE_MIN * this.pixels;
+    modele.color = Color.WHITE.withAlpha(opacite);
+    if (modele.ready) animateur.appliquer(v.phases.c);
   }
 
   private dessinerAplomb(): void {
@@ -334,7 +380,7 @@ export class CoucheAvions {
 
   vider(): void {
     for (const v of this.visuels.values()) {
-      this.rendreModele(v);
+      this.rendreTout(v);
       this.rendreIcone(v);
     }
     this.visuels.clear();

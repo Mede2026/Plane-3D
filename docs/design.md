@@ -15,4 +15,6 @@
 l'est depuis l'ellipsoïde WGS84. L'écart (le « géoïde ») est d'environ -32 m à Montréal.
 On le retire des avions, sinon ils s'enfoncent dans le sol.
 
-**Hors version 1 :** cockpit, jour/nuit, nuages, modèles par type, régions selon la carte.
+**Ajouté ensuite :** modèles par type avec animations, nuit et projecteur.
+
+**Pas encore fait :** vues cockpit et hublot, nuages, régions selon la carte.

@@ -24,22 +24,29 @@ Ouvre ensuite <http://localhost:5173>. Pour la démo sans données réelles : <h
 
 | Pour changer... | Fichier |
 |---|---|
-| La région, le retard, les modèles 3D | `src/config.ts` |
+| La région, le retard | `src/config.ts` |
+| Le modèle 3D de chaque type d'avion | `src/carte/modeles.ts` |
+| Train, volets, phares, moteurs | `src/mouvement/phases.ts` |
+| La nuit et le projecteur | `src/carte/eclairage.ts` |
 | La source des données | `src/donnees/source.ts` |
 | Le mouvement | `src/mouvement/trajectoire.ts` |
 | Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/relief.ts` |
 | La prédiction « Prochaine photo » | `src/mouvement/passages.ts` |
 | L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
 
-## Ajouter ton modèle A320
+## Les modèles 3D
 
-1. Place le fichier ici : `public/models/a320.glb`
-2. Vérifie-le : `node scripts/inspecter-modele.mjs public/models/a320.glb`
-3. Ajuste `echelle`, `correctionCap` et `hauteurOrigine` dans `src/config.ts` au besoin.
+88 avions dans `public/models/leger` (près) et `public/models/detaille` (avion suivi), plus les véhicules et effets dans `public/models/sol`.
+De loin, tous les avions sont des icônes. Chaque modèle est téléchargé seulement quand il faut l'afficher.
 
-Sans ce fichier, le site utilise un avion simple, créé par `npm run modele`. La console du navigateur
-affiche alors une erreur 404 pour `a320.glb` : c'est normal, elle disparaît quand tu ajoutes le fichier.
-Vérifie aussi que la licence du modèle permet de le publier.
+Pour ajouter ou remplacer des modèles :
+
+1. Mets les originaux dans un dossier, avec les sous-dossiers `avions-glb-leger`, `avions-glb` et `sol-et-effets`.
+2. `node scripts/optimiser-modeles.mjs CE_DOSSIER` : compresse les fichiers (deux fois plus légers, même forme).
+3. `npm run catalogue` : note les dimensions et les animations **présentes** dans chaque fichier.
+4. Ajoute le code du type (ex. `A20N`) dans `src/carte/modeles.ts`.
+
+Le train, les volets, les phares et les freins ne sont **pas transmis** par les avions. Le site les déduit de la hauteur et de la vitesse (`src/mouvement/phases.ts`).
 
 ## Mettre en ligne
 
@@ -86,7 +93,10 @@ Pour changer de région, modifie `ZONE` dans `src/config.ts` **et** `ZONES` dans
 - Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
 - Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
-- L'éclairage est toujours de jour. Le vrai cycle jour/nuit est prévu pour la version 2.
+- La nuit suit le vrai Soleil, mais le sol s'assombrit seulement quand on s'approche ou qu'on suit un avion. Un seul avion à la fois éclaire le sol.
+- Les traînées blanches et la fumée des pneus sont simulées. Les véhicules au sol existent seulement dans la démo.
+- Les couleurs des modèles ne sont pas celles des vraies compagnies.
+- Les petits avions à hélice et les hélicoptères n'ont pas de modèle 3D : ils restent en icône.
 - Ne pas utiliser pour la navigation.
 
 ## Crédits et conditions

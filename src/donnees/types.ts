@@ -22,6 +22,8 @@ export interface Releve {
   monteeMs: number | null;
   /** Négatif = penché à gauche. */
   roulis: number | null;
+  /** Démo seulement : avion à la porte, portes ouvertes. */
+  escale?: boolean;
   /** Tout le reste de ce que l'avion transmet, pour la fiche détaillée. */
   details: Details;
 }
