@@ -42,6 +42,7 @@ import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Accueil } from './interface/accueil';
 import { PanneauAeroport } from './interface/aeroport';
 import type { PanneauCarnet } from './interface/carnet';
+import type { PanneauCompte } from './interface/compte';
 import { Echelle } from './interface/echelle';
 import { PanneauEndroit } from './interface/endroit';
 import { Fiche } from './interface/fiche';
@@ -168,7 +169,7 @@ async function lancer(): Promise<void> {
     panneaux();
   };
   // Un seul panneau à la fois
-  const panneaux = () => document.body.classList.toggle('fiche-ouverte', couche.choisi !== null || !$('photo').hidden || !$('aeroport').hidden || !$('accueil').hidden || !$('endroit').hidden || !$('carnet').hidden);
+  const panneaux = () => document.body.classList.toggle('fiche-ouverte', couche.choisi !== null || !$('photo').hidden || !$('aeroport').hidden || !$('accueil').hidden || !$('endroit').hidden || !$('carnet').hidden || !$('compte').hidden);
   const fermerEndroit = () => {
     endroit.fermer();
     coucheDangers.marquer(null);
@@ -198,42 +199,71 @@ async function lancer(): Promise<void> {
     } else aeroport.fermer();
     panneaux();
   };
-  // Carnet de spotter : le panneau se charge au premier usage.
+  // Carnet de spotter et compte : les panneaux se chargent au premier usage.
   const carnet = new Carnet(() => {
     panneauCarnet?.dessiner();
+    panneauCompte?.dessiner();
+    boutonCompte();
     prochaineUi = 0;
   });
   let panneauCarnet: PanneauCarnet | null = null;
+  let panneauCompte: PanneauCompte | null = null;
+  /** Le bouton du haut dit toujours si on est connecté : silhouette, ou première lettre du courriel. */
+  const boutonCompte = () => {
+    const b = $('btn-compte');
+    const { courriel, panne } = carnet;
+    b.dataset.etat = courriel ? (panne ? 'panne' : 'connecte') : 'non';
+    b.title = courriel ? `Mon compte : ${courriel}` : 'Créer un compte ou se connecter';
+    b.setAttribute('aria-label', b.title);
+    b.querySelector('b')!.hidden = !courriel;
+    b.querySelector('b')!.textContent = courriel?.[0]?.toUpperCase() ?? '';
+    b.querySelector('svg')!.toggleAttribute('hidden', Boolean(courriel));
+  };
   const fermerCarnet = () => {
     panneauCarnet?.fermer();
-    $('carnet').hidden = true;
+    panneauCompte?.fermer();
   };
-  const ouvrirCarnet = async () => {
+  const ouvrirPersonnel = async (quoi: 'carnet' | 'compte') => {
+    const actions = {
+      fermer: () => {
+        fermerCarnet();
+        panneaux();
+      },
+      choisir: (hex: string) => {
+        if (!couche.trouver(hex)) return false;
+        void allerVers(hex);
+        return true;
+      },
+      carnet: () => void ouvrirPersonnel('carnet'),
+      compte: () => void ouvrirPersonnel('compte'),
+      dire: (t: string) => dire(t),
+    };
     try {
-      const { PanneauCarnet } = await import('./interface/carnet');
-      panneauCarnet ??= new PanneauCarnet($('carnet'), carnet, {
-        fermer: () => {
-          fermerCarnet();
-          panneaux();
-        },
-        choisir: (hex) => {
-          if (!couche.trouver(hex)) return false;
-          allerVers(hex);
-          return true;
-        },
-      });
+      const [a, b] = await Promise.all([import('./interface/carnet'), import('./interface/compte')]);
+      panneauCarnet ??= new a.PanneauCarnet($('carnet'), carnet, actions);
+      panneauCompte ??= new b.PanneauCompte($('compte'), carnet, actions);
     } catch (e) {
       console.warn('Carnet illisible', e);
-      return dire('Le carnet ne s’ouvre pas. Recharge la page.');
+      return dire('Cette page ne s’ouvre pas. Recharge le site.');
     }
     choisir(null);
     montrerPhoto(false);
     montrerAeroport(null);
     fermerEndroit();
+    fermerCarnet();
     $('accueil').hidden = true;
-    panneauCarnet.ouvrir();
+    (quoi === 'carnet' ? panneauCarnet : panneauCompte).ouvrir();
     panneaux();
   };
+  const ouvrirCarnet = () => ouvrirPersonnel('carnet');
+  $('btn-compte').onclick = () => {
+    if ($('compte').hidden) return void ouvrirPersonnel('compte');
+    fermerCarnet();
+    panneaux();
+  };
+  boutonCompte();
+  // Internet revient : ce qui attendait part tout seul.
+  addEventListener('online', () => void carnet.synchroniser());
   const montrerPhoto = (ouvert: boolean) => {
     if (ouvert === !$('photo').hidden) return;
     if (ouvert) {
@@ -252,7 +282,10 @@ async function lancer(): Promise<void> {
   const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre, trajet: () => voirTrajet(), hublot: ouvrirHublot, revoir: () => void revoir(),
     carnet: (r, i) => {
       if (carnet.trouver(r.hex)) return void ouvrirCarnet();
-      carnet.ajouter({ hex: r.hex, immatriculation: r.immatriculation, type: r.type, modele: i?.modele ?? null, compagnie: i?.compagnie ?? null, indicatif: r.indicatif });
+      const garde = carnet.ajouter({ hex: r.hex, immatriculation: r.immatriculation, type: r.type, modele: i?.modele ?? null, compagnie: i?.compagnie ?? null, indicatif: r.indicatif });
+      if (!garde) dire('Le carnet garde seulement de vrais avions, pas ceux de la démo.');
+      else if (carnet.courriel) dire('Ajouté à ton carnet.');
+      else dire('Ajouté au carnet de cet appareil.', 7000, { nom: 'Créer un compte', faire: () => void ouvrirPersonnel('compte') });
     },
   });
   const aeroport = new PanneauAeroport($('aeroport'), pistes, journal, flotte.decolles, {

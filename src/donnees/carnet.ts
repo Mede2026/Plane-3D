@@ -59,6 +59,12 @@ export class Carnet {
   private aEnvoyer: Set<string>;
   private session: Session | null = lire<Session | null>(SESSION, null);
   private enCours: Promise<void> | null = null;
+  /** Dernière copie réussie pendant cette visite. */
+  copieMs: number | null = null;
+  /** La dernière copie a échoué (pas d'Internet, serveur arrêté). */
+  panne = false;
+  /** Le serveur a mis fin à la session : il faut se reconnecter. */
+  expiree = false;
 
   constructor(private change: () => void = () => {}) {
     const g = lire<Garde>(LOCAL, { vus: [], effaces: [], aEnvoyer: [] });
@@ -70,6 +76,13 @@ export class Carnet {
   get courriel(): string | null {
     return this.session?.courriel ?? null;
   }
+  get enCopie(): boolean {
+    return this.enCours !== null;
+  }
+  /** Changements d'ici pas encore copiés en ligne. */
+  get aCopier(): number {
+    return this.session ? this.aEnvoyer.size + this.effaces.length : 0;
+  }
   trouver(hex: string): Vu | null {
     return this.vus.find((v) => v.hex === hex) ?? null;
   }
@@ -78,10 +91,12 @@ export class Carnet {
     this.change();
   }
 
-  ajouter(v: Omit<Vu, 'photographie' | 'vu_le'>): void {
+  ajouter(v: Omit<Vu, 'photographie' | 'vu_le'>): boolean {
     const court = (t: string | null, n: number) => t?.slice(0, n) ?? null;
+    // Les avions inventés de la démo n'ont pas de vrai code.
+    if (!/^[0-9a-f]{6}$/.test(v.hex)) return false;
     this.effaces = this.effaces.filter((h) => h !== v.hex);
-    if (this.trouver(v.hex) || !/^[0-9a-f]{6}$/.test(v.hex)) return;
+    if (this.trouver(v.hex)) return true;
     this.vus.unshift({
       hex: v.hex, immatriculation: court(v.immatriculation, 12), type: court(v.type, 8), modele: court(v.modele, 60), compagnie: court(v.compagnie, 60), indicatif: court(v.indicatif, 10),
       photographie: false, vu_le: new Date().toISOString(),
@@ -89,6 +104,7 @@ export class Carnet {
     this.aEnvoyer.add(v.hex);
     this.garder();
     void this.synchroniser();
+    return true;
   }
   photographier(hex: string, oui: boolean): void {
     this.vus = this.vus.map((v) => (v.hex === hex ? { ...v, photographie: oui } : v));
@@ -123,20 +139,37 @@ export class Carnet {
     if (!rep.ok || !j.access_token || !j.refresh_token) {
       const texte = `${j.error_code ?? ''} ${j.msg ?? j.error_description ?? ''}`;
       const e = new Error(MESSAGES.find(([re]) => re.test(texte))?.[1] ?? 'Connexion impossible pour l’instant.');
-      throw Object.assign(e, { refus: rep.status >= 400 && rep.status < 500 && rep.status !== 429 });
+      throw Object.assign(e, { existe: /already|user_already_exists|email_exists/i.test(texte), refus: rep.status >= 400 && rep.status < 500 && rep.status !== 429 });
     }
     this.session = { jeton: j.access_token, suite: j.refresh_token, finMs: Date.now() + (j.expires_in ?? 3600) * 1000, courriel: j.user?.email ?? this.session?.courriel ?? '' };
+    this.expiree = false;
     ecrire(SESSION, this.session);
   }
 
-  /** Crée un compte ou ouvre le sien, puis réunit le carnet de l'appareil et celui en ligne. */
-  async connecter(courriel: string, motDePasse: string, nouveau: boolean): Promise<void> {
+  /** Crée un compte ou ouvre le sien, puis réunit le carnet de l'appareil et celui en ligne. Vrai si le compte vient d'être créé. */
+  async connecter(courriel: string, motDePasse: string, nouveau: boolean): Promise<boolean> {
     if (nouveau && motDePasse.length < 8) throw new Error('Choisis un mot de passe de 8 caractères ou plus.');
-    await this.ouvrir(nouveau ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password', { email: courriel.trim(), password: motDePasse });
+    const corps = { email: courriel.trim(), password: motDePasse };
+    const entrer = () => this.ouvrir('/auth/v1/token?grant_type=password', corps);
+    let cree = nouveau;
+    if (!nouveau) await entrer();
+    else {
+      try {
+        await this.ouvrir('/auth/v1/signup', corps);
+      } catch (e) {
+        if (!(e as { existe?: boolean }).existe) throw e;
+        // Le compte existe déjà (celui de Wordle-fr, par exemple) : si le mot de passe est le bon, on entre.
+        cree = false;
+        await entrer().catch((x: { refus?: boolean }) => {
+          throw x.refus ? Object.assign(new Error('Ce courriel a déjà un compte, avec un autre mot de passe. Entre celui de ce compte.'), { existe: true }) : x;
+        });
+      }
+    }
     this.aEnvoyer = new Set(this.vus.map((v) => v.hex));
     this.effaces = [];
     this.garder();
     await this.synchroniser();
+    return cree;
   }
 
   /** Ferme la session. Le carnet en ligne reste ; celui de l'appareil est vidé, au cas où il est partagé. */
@@ -146,6 +179,8 @@ export class Carnet {
     const { session } = this;
     this.session = null;
     ecrire(SESSION, null);
+    this.copieMs = null;
+    this.panne = false;
     this.vus = [];
     this.garder();
     if (session) await this.demander('/auth/v1/logout?scope=local', { method: 'POST', jeton: session.jeton }).catch(() => {});
@@ -164,10 +199,11 @@ export class Carnet {
         // Session refusée : le carnet reste dans l'appareil. Panne de réseau : on réessaiera.
         if ((e as { refus?: boolean }).refus) {
           this.session = null;
+          this.expiree = true;
           ecrire(SESSION, null);
-          this.change();
+          return null;
         }
-        return null;
+        throw e;
       }
     }
     return this.session.jeton;
@@ -176,9 +212,20 @@ export class Carnet {
   /** Une seule copie à la fois ; un changement pendant ce temps est repris à la suivante. */
   synchroniser(): Promise<void> {
     if (!this.session) return Promise.resolve();
-    const suite = (this.enCours ?? Promise.resolve()).then(() => this.copier()).catch((e) => console.warn('Carnet non copié', e));
+    const suite = (this.enCours ?? Promise.resolve()).then(() => this.copier()).then(() => {
+      this.panne = false;
+      if (this.session) this.copieMs = Date.now();
+    }).catch((e) => {
+      this.panne = true;
+      console.warn('Carnet non copié', e);
+    });
     this.enCours = suite;
-    void suite.finally(() => this.enCours === suite && (this.enCours = null));
+    this.change();
+    void suite.then(() => {
+      if (this.enCours !== suite) return;
+      this.enCours = null;
+      this.change();
+    });
     return suite;
   }
 

@@ -50,7 +50,7 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | La vue du hublot | `src/carte/hublot.ts` |
 | Le radar de pluie | `src/carte/radar.ts` |
 | Le vol revu en 3D | `src/mouvement/relecture.ts`, `src/carte/relecture.ts` |
-| Le carnet et son compte | `src/donnees/carnet.ts`, `src/interface/carnet.ts` |
+| Le carnet et son compte | `src/donnees/carnet.ts`, `src/interface/carnet.ts`, `src/interface/compte.ts` |
 | La piste en service, où se placer | `src/mouvement/service.ts` |
 | Le journal de bugs | `src/donnees/bugs.ts` |
 | L'accueil, le tableau d'un aéroport | `src/interface/accueil.ts`, `src/interface/aeroport.ts` |
