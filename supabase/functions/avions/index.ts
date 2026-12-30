@@ -18,7 +18,7 @@ const outils: Outils = {
   reserver: async (p_cle, p_age_max_ms) => (await (await rpc('reserver_avions', { p_cle, p_age_max_ms })).json())[0],
   enregistrer: async (p_cle, p_corps) => void (await rpc('enregistrer_avions', { p_cle, p_corps })),
   bloquer: async (p_ms) => void (await rpc('bloquer_avions', { p_ms })),
-  appeler: (url) => fetch(url, { signal: AbortSignal.timeout(6000) }),
+  appeler: (url, delai = 6000) => fetch(url, { signal: AbortSignal.timeout(delai) }),
   dormir: (ms) => new Promise((r) => setTimeout(r, ms)),
   origines: (Deno.env.get('ORIGINES_PERMISES') ?? 'https://mede2026.github.io,http://localhost:5173').split(',').map((s) => s.trim()),
 };

@@ -18,7 +18,7 @@ const source = (t: string | null) =>
 export type Ligne = [string, string | null];
 
 /** Tout ce que l'avion transmet, rangé par thème. `null` = « Non disponible ». */
-export function sections(r: Releve): [string, Ligne[]][] {
+export function sections(r: Releve, hauteurSolM: number | null = null): [string, Ligne[]][] {
   const d = r.details;
   return [
     ['Avion', [
@@ -29,7 +29,8 @@ export function sections(r: Releve): [string, Ligne[]][] {
       ['Code hex (OACI)', r.hex.toUpperCase()],
     ]],
     ['Altitude', [
-      ['Pression', r.auSol ? 'Au sol' : u(d.altPressionPi, 'pi')],
+      ['Au-dessus du sol', hauteurSolM === null || r.auSol ? null : `${nb(hauteurSolM / 0.3048)} pi · ${nb(hauteurSolM)} m`],
+      ['Pression (brute)', r.auSol ? 'Au sol' : u(d.altPressionPi, 'pi')],
       ['GPS', u(d.altGpsPi, 'pi')],
       ['Choisie par le pilote', u(d.altChoisiePi, 'pi')],
       ['Calage altimétrique', u(d.calageHpa, 'hPa', 1)],

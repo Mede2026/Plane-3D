@@ -1,11 +1,12 @@
 import { LIEUX, chercherLieux } from '../src/donnees/lieux';
 import { describe, expect, it, vi } from 'vitest';
-import { type Outils, centreZone, repondre } from '../supabase/functions/avions/logique';
+import { type Outils, centreZone, fusionner, oublierPannes, repondre } from '../supabase/functions/avions/logique';
 
 const SITE = 'https://exemple.github.io';
 /** Imite la base : même cache et même verrou que la migration SQL. */
-function banc(reponse: () => Response) {
-  const b = { t: 100_000, corps: null as string | null, recu: 0, libre: 0, appels: [] as number[] };
+function banc(reponse: () => Response, autre: () => Response = bonne) {
+  const b = { t: 100_000, corps: null as string | null, recu: 0, libre: 0, appels: [] as number[], secondes: [] as number[] };
+  oublierPannes();
   const outils: Outils = {
     async reserver(_cle, max) {
       const age = b.corps ? b.t - b.recu : null;
@@ -16,7 +17,11 @@ function banc(reponse: () => Response) {
     },
     async enregistrer(_cle, corps) { b.corps = corps; b.recu = b.t; },
     async bloquer(ms) { b.libre = Math.max(b.libre, b.t + ms); },
-    async appeler() { b.appels.push(b.t); return reponse(); },
+    async appeler(url) {
+      const seconde = url.includes('adsb.lol');
+      (seconde ? b.secondes : b.appels).push(b.t);
+      return seconde ? autre() : reponse();
+    },
     async dormir(ms) { b.t += ms; },
     origines: [SITE],
   };
@@ -36,15 +41,35 @@ describe('proxy Supabase', () => {
     const ecarts = b.appels.slice(1).map((t, i) => t - b.appels[i]);
     expect(Math.min(...ecarts)).toBeGreaterThanOrEqual(1500);
     expect(b.appels.length).toBeGreaterThan(25);
+    // La deuxième source est appelée au même rythme, jamais plus.
+    expect(b.secondes).toEqual(b.appels);
   });
   it('refuse les autres sites, les autres zones et les paramètres étranges', async () => {
     const { b, demander } = banc(bonne);
     expect((await demander(undefined, { headers: { origin: 'https://autre.com' } })).status).toBe(403);
     expect((await demander(undefined, { method: 'POST', headers: { origin: SITE } })).status).toBe(405);
-    for (const q of ['', 'lat=45.7&lon=-73.5', 'lat=46&lon=10', 'lat=46/../&lon=-74', 'lat=NaN&lon=-74']) {
+    for (const q of ['', 'lat=45.7&lon=-73.5', 'lat=46&lon=181', 'lat=46/../&lon=-74', 'lat=NaN&lon=-74']) {
       expect((await demander(q)).status).toBe(400);
     }
     expect(b.appels).toHaveLength(0);
+  });
+  it('complète avec adsb.lol, et s’en passe s’il tombe en panne', async () => {
+    const fi = () => new Response(JSON.stringify({ now: 1_800_000_000_000, ac: [{ hex: 'a', seen_pos: 40, alt_baro: 900 }, { hex: 'b', seen_pos: 0.2 }] }));
+    const lol = () => new Response(JSON.stringify({ now: 1_800_000_001_000, ac: [{ hex: 'a', seen_pos: 1.5, alt_baro: 'ground', pas_utile: 1 }, { hex: 'b', seen_pos: 5 }, { hex: 'c', seen_pos: 1 }] }));
+    const r = (await (await banc(fi, lol).demander()).json()) as { ac: { hex: string; seen_pos: number }[] };
+    expect(r.ac).toEqual([{ hex: 'a', seen_pos: 0.5, alt_baro: 'ground' }, { hex: 'b', seen_pos: 0.2 }, { hex: 'c', seen_pos: 0 }]);
+    const muet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { b, demander } = banc(fi, () => new Response('', { status: 429 }));
+    for (let n = 0; n < 5; n++) {
+      expect((await (await demander()).json()).ac).toHaveLength(2);
+      b.t += 3000;
+    }
+    expect([b.appels.length, b.secondes.length]).toEqual([5, 1]);
+    muet.mockRestore();
+  });
+  it('comprend les deux unités d’heure', () => {
+    const l = fusionner({ now: 1_800_000_000, ac: [] }, { now: 1_800_000_000_500, ac: [{ hex: 'a', seen_pos: 2 }] });
+    expect(l).toEqual({ now: 1_800_000_000_000, ac: [{ hex: 'a', seen_pos: 1.5 }] });
   });
   it('donne la météo, sans la redemander avant 4 minutes', async () => {
     const { b, demander } = banc(() => new Response('[{"icaoId":"CYUL"}]'));
@@ -79,7 +104,7 @@ describe('proxy Supabase', () => {
   });
   it('envoie seulement les champs utiles', async () => {
     const { demander } = banc(() => new Response('{"now":1,"ac":[{"hex":"abc","lat":1,"nic":8,"sil":3}],"msg":"x"}'));
-    expect(await (await demander()).json()).toEqual({ now: 1, ac: [{ hex: 'abc', lat: 1 }] });
+    expect(await (await demander()).json()).toEqual({ now: 1000, ac: [{ hex: 'abc', lat: 1 }] });
   });
   it('chaque ville proposée est dans une zone permise et proche de son centre', async () => {
     for (const l of LIEUX) {

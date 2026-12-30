@@ -57,13 +57,39 @@ describe('phases de vol', () => {
     expect([p.c.train, p.c.volets, p.c.arrondi, p.c.phares]).toEqual([1, 1, 1, 1]);
     let contacts = 0;
     let pireInverseurs = 0;
-    jouer(p, 40, (t) => ({ ...auSol, vitesse: Math.max(6, 68 - 2 * t) }), () => {
+    jouer(p, 60, (t) => ({ ...auSol, vitesse: Math.max(6, 68 - 2 * t) }), () => {
       contacts += Number(p.contact);
       pireInverseurs = Math.max(pireInverseurs, p.c.inverseurs);
     });
     expect(contacts).toBe(1);
     expect(pireInverseurs).toBe(1);
     expect([p.c.aerofreins, p.c.inverseurs, p.c.volets, p.c.suspension, p.c.arrondi]).toEqual([0, 0, 0, 1, 0]);
+  });
+  it('sort les volets par étapes, et tout est prêt à 1 000 pi', () => {
+    const p = new Phases(0.6, 9.5);
+    const volets: Record<number, number> = {};
+    let train = 0;
+    // Pente de 3° depuis 1 800 m, en ralentissant comme un vrai A320, avec un palier à 900 m.
+    jouer(p, 30, { ...base, hauteur: 2600, vitesse: 120, montee: -5 });
+    let h = 1800;
+    jouer(p, 460, () => {
+      const palier = h < 905 && h > 895 && train === 0 && !volets[-1];
+      if (palier) volets[-1] = 1;
+      const vitesse = Math.max(70, Math.min(118, 72 + (h - 400) * 0.036));
+      h = Math.max(20, h - 0.4);
+      return { ...base, hauteur: h, vitesse, montee: palier ? 0 : -4 };
+    }, () => {
+      volets[Math.round(h / 100) * 100] ??= p.c.volets;
+      if (h > 640) expect(p.c.train).toBe(0);
+      if (h < 305) expect([p.c.train, p.c.volets]).toEqual([1, 1]);
+      train = p.c.train;
+    });
+    expect([volets[1400], volets[1000]].map((v) => v.toFixed(1))).toEqual(['0.2', '0.4']);
+  });
+  it('garde les volets rentrés en vol bas et rapide', () => {
+    const p = new Phases(0.6, 9.5);
+    jouer(p, 40, { ...base, hauteur: 500, vitesse: 140 });
+    expect([p.c.train, p.c.volets]).toEqual([0, 0]);
   });
   it('après une escale rapide, ne freine pas au décollage suivant', () => {
     const p = new Phases(0.6, 9.5);

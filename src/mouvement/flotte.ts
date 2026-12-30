@@ -1,4 +1,5 @@
 import type { Lot, Releve } from '../donnees/types';
+import { type Approche, PENTE, type Pistes, TOUCHER, altPiste, relatif } from './pistes';
 import { Horloge } from './horloge';
 import { type Etat, Trajectoire } from './trajectoire';
 
@@ -15,6 +16,8 @@ export interface Avion {
 }
 
 const FONDU_S = 1.2;
+/** Sous ce relevé, un avion en finale est ramené vers la vraie pente : l'altitude GPS se trompe de 5 à 15 m. */
+const CALAGE_M = 150;
 
 /** Tous les avions connus, et leur état à l'instant affiché. */
 export class Flotte {
@@ -22,6 +25,7 @@ export class Flotte {
   private parHex = new Map<string, Avion>();
   private ecarts = new Map<string, number>();
   private suivant = 1;
+  pistes: Pistes | null = null;
 
   constructor(
     /** Hauteur du niveau de la mer par rapport à l'ellipsoïde WGS84, en mètres. */
@@ -43,13 +47,13 @@ export class Flotte {
     const tries = lot.avions.flatMap((r) => this.ecarts.get(r.hex) ?? []).sort((a, b) => a - b);
     const median = tries.length ? tries[tries.length >> 1] : 0;
 
-    for (const r of lot.avions) {
-      const alt = this.altitudeMer(r, median);
+    for (const recu of lot.avions) {
+      const { r, alt, piste } = this.pres(recu, this.altitudeMer(recu, median));
       let a = this.parHex.get(r.hex) ?? this.creer(r.hex);
-      if (a.traj.ajouter(r, alt, rendu) === 'rupture') {
+      if (a.traj.ajouter(r, alt, rendu, piste) === 'rupture') {
         a.sortant = true;
         a = this.creer(r.hex);
-        a.traj.ajouter(r, alt, rendu);
+        a.traj.ajouter(r, alt, rendu, piste);
       }
     }
   }
@@ -66,6 +70,38 @@ export class Flotte {
     if (r.altGpsM !== null) return r.altGpsM - this.geoide(r.lat, r.lon);
     if (r.altPressionM === null) return null;
     return r.altPressionM + (this.ecarts.get(r.hex) ?? median) - this.geoide(r.lat, r.lon);
+  }
+
+  /**
+   * Près des pistes : beaucoup d'avions s'annoncent « en vol » alors que leurs roues touchent déjà,
+   * et leur altitude GPS les ferait flotter. On corrige avec la vraie position de la piste.
+   */
+  private pres(r: Releve, alt: number | null): { r: Releve; alt: number | null; piste: Approche | null } {
+    const rien = { r, alt, piste: null };
+    const v = r.vitesseMs ?? 0;
+    const vz = r.monteeMs ?? 0;
+    if (!this.pistes || r.escale || v > 125 || (alt !== null && alt > 6_000)) return rien;
+    const avant = this.trouver(r.hex)?.traj.dernier;
+    const accelere = avant && r.instantMs > avant.instantMs ? (v - (avant.vitesseMs ?? v)) / ((r.instantMs - avant.instantMs) / 1000) : 0;
+    if (!r.auSol && alt !== null && v < 18 && !['A7', 'B1', 'B2', 'B4', 'B6'].includes(r.details.categorie ?? '') && r.type && Math.abs(vz) < 1) {
+      // Trop lent pour voler : il roule.
+      const a = this.pistes.autour(r.lat, r.lon, 4_500)[0];
+      if (a && Math.abs(alt - a.alt) < 60) return { r: { ...r, auSol: true }, alt: null, piste: null };
+    }
+    const piste = this.pistes.finale(r, alt);
+    if (!piste) return rien;
+    const p = relatif(piste, r.lat, r.lon);
+    if (r.auSol) return { r, alt, piste: v > 15 && accelere < -0.2 ? piste : null };
+    if (alt === null) return rien;
+    const sol = altPiste(piste, p.avant);
+    const h = alt - sol;
+    if (p.avant > -60 && h < 25 && Math.abs(vz) < 1.3 && v < 90) return { r: { ...r, auSol: true }, alt: null, piste: accelere < -0.2 ? piste : null };
+    if (vz > -0.8) return rien;
+    this.pistes.observer(r, alt);
+    const pente = Math.max(0, TOUCHER - p.avant) * PENTE;
+    const poids = Math.min(1, Math.max(0, 1 - h / CALAGE_M));
+    const calee = Math.abs(h - pente) < 60 ? sol + h + (pente - h) * poids : alt;
+    return { r, alt: calee, piste: p.avant > -13_000 ? piste : null };
   }
 
   /** À appeler une fois par image. `dt` en secondes. */

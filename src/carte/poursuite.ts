@@ -1,8 +1,19 @@
 import { type Camera, Cartesian3, Math as CMath, Matrix3, Matrix4, type PerspectiveFrustum, type Scene } from 'cesium';
-import { RAD, adoucir, ecart, normaliser } from '../mouvement/angles';
+import { RAD, adoucir, borner, ecart, normaliser } from '../mouvement/angles';
 import type { Visuel } from './avions';
 
-const DUREE = 2.2;
+/** Si l'appareil prend du retard, l'approche ralentit au lieu de sauter. */
+const PAS_MAX = 1 / 24;
+
+/**
+ * Part du chemin qui reste (de 1 à 0) à l'avancement `k`. La distance diminue toujours dans la même proportion :
+ * l'avion grossit régulièrement, au lieu d'arriver d'un coup à la fin.
+ */
+export function approche(k: number, depart: number, arrivee: number): number {
+  if (depart < arrivee * 1.5) return 1 - adoucir(k);
+  const d = depart * Math.pow(arrivee / depart, adoucir(k));
+  return (d - arrivee) / (depart - arrivee);
+}
 
 /**
  * Caméra de poursuite. Elle vit dans un repère accroché à l'avion et qui tourne avec lui,
@@ -11,6 +22,7 @@ const DUREE = 2.2;
 export class Poursuite {
   private cap = 0;
   private temps = 0;
+  private duree = 2;
   private depart: { pos: Cartesian3; dir: Cartesian3; haut: Cartesian3 } | null = null;
   private camera: Camera;
   private zoomMin: number;
@@ -30,6 +42,8 @@ export class Poursuite {
     this.hex = v.avion.hex;
     this.cap = v.cap;
     this.temps = 0;
+    // Plus on part de loin, plus l'approche dure.
+    this.duree = borner(1.1 + 0.3 * Math.log(Math.max(1, v.distance / 128)), 1.2, 3.2);
     const c = this.camera;
     this.depart = { pos: Cartesian3.clone(c.positionWC), dir: Cartesian3.clone(c.directionWC), haut: Cartesian3.clone(c.upWC) };
     this.scene.screenSpaceCameraController.enableInputs = false;
@@ -43,6 +57,11 @@ export class Poursuite {
     this.camera.lookAtTransform(Matrix4.IDENTITY);
     this.scene.screenSpaceCameraController.enableInputs = true;
     this.scene.screenSpaceCameraController.minimumZoomDistance = this.zoomMin;
+  }
+
+  /** Vrai quand la caméra est arrivée derrière l'avion : l'utilisateur peut alors zoomer. */
+  get pret(): boolean {
+    return this.hex !== null && this.depart === null;
   }
 
   /** Baisse le point visé pour que l'avion apparaisse plus haut à l'écran. */
@@ -68,8 +87,8 @@ export class Poursuite {
       this.camera.lookAtTransform(this.decaler(repere, place), place);
       return;
     }
-    this.temps += dt;
-    const k = adoucir(this.temps / DUREE);
+    this.temps += Math.min(dt, PAS_MAX);
+    const k = Math.min(1, this.temps / this.duree);
     // Position finale : derrière, un peu à droite et au-dessus.
     const local = new Cartesian3(48, -118, 34);
     const vise0 = this.decaler(repere, local);
@@ -81,12 +100,11 @@ export class Poursuite {
       return;
     }
     const { pos, dir, haut } = this.depart;
-    // On s'approche vite au début et doucement à la fin, pour arriver sans choc.
-    const reste = Math.pow(1 - k, 2.2);
+    const reste = approche(k, Cartesian3.distance(pos, but) + 128, 128);
     const destination = Cartesian3.lerp(but, pos, reste, new Cartesian3());
     const versAvion = Cartesian3.subtract(Matrix4.getTranslation(vise0, new Cartesian3()), destination, new Cartesian3());
     Cartesian3.normalize(versAvion, versAvion);
-    const vise = adoucir(Math.min(1, k * 2.5));
+    const vise = adoucir(Math.min(1, k * 1.8));
     const direction = Cartesian3.lerp(dir, versAvion, vise, new Cartesian3());
     Cartesian3.normalize(direction, direction);
     const zenith = Cartesian3.normalize(destination, new Cartesian3());

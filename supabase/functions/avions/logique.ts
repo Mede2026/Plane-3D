@@ -2,15 +2,15 @@
 
 /** Rayon de chaque demande, le maximum permis par adsb.fi. */
 export const RAYON_NM = 250;
-/** Amérique du Nord et Antilles. Ailleurs, le proxy refuse. */
-const LIMITES = { sud: 8, nord: 72, ouest: -170, est: -50 };
 /** Les centres sont sur une grille : deux visiteurs au même endroit partagent la même réponse. */
 const PAS = 2;
 
 /** Centre de la grille le plus proche de ce point. */
 export function centreZone(lat: number, lon: number): { lat: number; lon: number } {
-  const ranger = (v: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(v / PAS) * PAS));
-  return { lat: ranger(lat, LIMITES.sud, LIMITES.nord), lon: ranger(lon, LIMITES.ouest, LIMITES.est) };
+  const la = Math.min(84, Math.max(-84, Math.round(lat / PAS) * PAS));
+  const lo = Math.round(lon / PAS) * PAS;
+  // La grille fait le tour de la Terre : 180° et -180° sont le même méridien. `+ 0` évite le zéro négatif.
+  return { lat: la + 0, lon: (((lo + 180) % 360) + 360) % 360 - 180 + 0 };
 }
 
 const AGE_FRAIS_MS = 1800;
@@ -18,7 +18,7 @@ const AGE_SECOURS_MS = 15_000;
 
 /** Bulletins météo (METAR) des aéroports autour d'un point, au plus une demande par 4 minutes et par zone. */
 export const urlMeteo = (lat: number, lon: number) =>
-  `https://aviationweather.gov/api/data/metar?bbox=${lat - 2.5},${lon - 3},${lat + 2.5},${lon + 3}&format=json`;
+  `https://aviationweather.gov/api/data/metar?bbox=${lat - 2.5},${Math.max(-180, lon - 3)},${lat + 2.5},${Math.min(180, lon + 3)}&format=json`;
 
 /** Seuls les champs lus par le site sont renvoyés : la réponse est bien plus légère. */
 const CHAMPS_AVION = (
@@ -34,11 +34,45 @@ interface Demande {
   url: string;
   fraisMs: number;
   secoursMs: number;
+  /** Deuxième source, facultative : ses avions complètent la première. */
+  complement?: string;
+  /** La réponse est du texte, pas du JSON. */
+  texte?: boolean;
   /** Vérifie et allège la réponse. `null` = illisible. */
   alleger(corps: unknown): unknown;
 }
 
+export interface Retard {
+  genre: 'depart' | 'arrivee' | 'sol' | 'arret' | 'ferme';
+  cause: string;
+  duree: string | null;
+  max: string | null;
+}
+
+/** Lit le bulletin XML de la FAA : retards par aéroport américain (code à 3 lettres). */
+export function lireRetards(xml: string): Record<string, Retard[]> | null {
+  if (!xml.includes('<AIRPORT_STATUS_INFORMATION')) return null;
+  const par: Record<string, Retard[]> = {};
+  const lire = (bloc: string, nom: string) => bloc.match(new RegExp(`<${nom}>([^<]*)</${nom}>`))?.[1]?.trim() ?? null;
+  const chaque = (balise: string, f: (bloc: string) => Omit<Retard, 'cause'> | null) => {
+    for (const [, bloc] of xml.matchAll(new RegExp(`<${balise}>(.*?)</${balise}>`, 'gs'))) {
+      const code = lire(bloc, 'ARPT');
+      const r = code && /^[A-Z0-9]{3,4}$/.test(code) ? f(bloc) : null;
+      if (r) (par[code!] ??= []).push({ ...r, cause: (lire(bloc, 'Reason') ?? '').slice(0, 80) });
+    }
+  };
+  chaque('Ground_Delay', (b) => ({ genre: 'sol', duree: lire(b, 'Avg'), max: lire(b, 'Max') }));
+  chaque('Program', () => ({ genre: 'arret', duree: null, max: null }));
+  chaque('Delay', (b) => ({ genre: b.includes('Type="Arrival"') ? 'arrivee' : 'depart', duree: lire(b, 'Min'), max: lire(b, 'Max') }));
+  // « CLSD TO » : fermé à certains avions seulement.
+  chaque('Airport', (b) => (/CLSD TO /.test(b) ? null : { genre: 'ferme', duree: null, max: null }));
+  return par;
+}
+
 function lireDemande(q: URLSearchParams): Demande | null {
+  if (q.get('retards') === '1') {
+    return { cle: 'retards', url: 'https://nasstatus.faa.gov/api/airport-status-information', texte: true, fraisMs: 300_000, secoursMs: 1_800_000, alleger: (c) => lireRetards(c as string) };
+  }
   const zone = validerZone(q);
   if (zone && q.get('meteo') === '1') {
     return {
@@ -49,6 +83,7 @@ function lireDemande(q: URLSearchParams): Demande | null {
   return zone && {
     cle: `${zone.lat},${zone.lon},${zone.dist}`,
     url: `https://opendata.adsb.fi/api/v3/lat/${zone.lat}/lon/${zone.lon}/dist/${zone.dist}`,
+    complement: `https://api.adsb.lol/v2/point/${zone.lat}/${zone.lon}/${zone.dist}`,
     fraisMs: AGE_FRAIS_MS,
     secoursMs: AGE_SECOURS_MS,
     alleger: (c) => {
@@ -58,11 +93,51 @@ function lireDemande(q: URLSearchParams): Demande | null {
   };
 }
 
+interface Lot { now: number; ac: Objet[] }
+const enMs = (t: number) => (t < 1e11 ? t * 1000 : t);
+
+/**
+ * Ajoute les avions de la deuxième source. Pour un avion vu par les deux, la position la plus récente gagne :
+ * chaque réseau a ses propres antennes, et l'un capte souvent un atterrissage que l'autre perd.
+ */
+export function fusionner(a: Lot, b: Lot): Lot {
+  const now = enMs(a.now);
+  const retard = (now - enMs(b.now)) / 1000;
+  const par = new Map(a.ac.map((x) => [x.hex, x]));
+  for (const x of b.ac) {
+    if (typeof x.seen_pos !== 'number' || typeof x.hex !== 'string') continue;
+    // Âge de la position ramené à l'heure de la première source. Un âge négatif ferait reculer l'avion ensuite.
+    const age = Math.round(Math.max(0, x.seen_pos + retard) * 1000) / 1000;
+    const vu = par.get(x.hex);
+    if (vu && typeof vu.seen_pos === 'number' && vu.seen_pos <= age + 0.3) continue;
+    par.set(x.hex, { ...vu, ...x, seen_pos: age });
+  }
+  return { now, ac: [...par.values()] };
+}
+
+/** Après un refus ou une panne, la deuxième source est laissée tranquille une minute. */
+let complementApres = 0;
+export const oublierPannes = () => void (complementApres = 0);
+
+async function completer(d: Demande, o: Outils): Promise<Lot | null> {
+  if (!d.complement || Date.now() < complementApres) return null;
+  try {
+    const rep = await o.appeler(d.complement, 2500);
+    if (!rep.ok) throw new Error(`${d.complement} : ${rep.status}`);
+    const lot = d.alleger(await rep.json()) as Lot | null;
+    return lot && typeof lot.now === 'number' ? lot : null;
+  } catch (e) {
+    console.warn(e);
+    complementApres = Date.now() + 60_000;
+    return null;
+  }
+}
+
 export interface Outils {
   reserver(cle: string, ageMaxMs: number): Promise<{ corps: string | null; age_ms: number | null; reserve: boolean }>;
   enregistrer(cle: string, corps: string): Promise<void>;
   bloquer(ms: number): Promise<void>;
-  appeler(url: string): Promise<Response>;
+  appeler(url: string, delaiMs?: number): Promise<Response>;
   dormir(ms: number): Promise<void>;
   origines: string[];
 }
@@ -119,16 +194,16 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
       continue;
     }
     try {
-      const rep = await o.appeler(d.url);
-      if (rep.status === 429 && !d.cle.startsWith('meteo')) {
+      const [rep, plus] = await Promise.all([o.appeler(d.url), completer(d, o)]);
+      if (rep.status === 429 && d.complement) {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);
         await o.bloquer(s * 1000);
         return secours ? succes(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
       }
       if (!rep.ok) throw new Error(`${d.url} : ${rep.status}`);
-      const utile = d.alleger(await rep.json());
+      const utile = d.alleger(await (d.texte ? rep.text() : rep.json()));
       if (!utile) throw new Error('Réponse inattendue');
-      const corps = JSON.stringify(utile);
+      const corps = JSON.stringify(plus && typeof (utile as Lot).now === 'number' ? fusionner(utile as Lot, plus) : utile);
       await o.enregistrer(d.cle, corps);
       return succes(corps);
     } catch (e) {

@@ -57,8 +57,8 @@ export class Eclairage {
     this.nuit = this.choix === null ? soleil : Number(this.choix);
     this.couche.nuit = this.nuit;
 
-    // De loin, la carte reste claire pour être lisible : la nuit tombe en s'approchant.
-    const pres = suivi ? 1 : 1 - adoucir((cam.height - 4_000) / 10_000);
+    // De loin, la carte reste claire pour être lisible : la nuit tombe en s'approchant, sauf si on l'a demandée.
+    const pres = suivi || this.choix !== null ? 1 : 1 - adoucir((cam.height - 4_000) / 10_000);
     const but = this.nuit * pres;
     this.ambiance += (but - this.ambiance) * (1 - Math.exp(-dt / 0.7));
     if (Math.abs(but - this.ambiance) < 0.002) this.ambiance = but;

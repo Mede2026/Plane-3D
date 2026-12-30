@@ -8,18 +8,24 @@ import { MOBILE } from './carte';
 interface Trace {
   pos: Cartesian3[];
   alt: number[];
+  /** Instant de chaque point, en ms. */
+  quand: number[];
   /** Nombre de points déjà dessinés dans le bloc fixe. */
   fixes: number;
   tete: Polyline;
   opacite: number;
 }
 
-const LONG_MAX = 300;
-const LONG_AUTRES = MOBILE ? 40 : 75;
+/** Durée montrée, en ms. */
+const LONG_MAX = 600_000;
+const LONG_AUTRES = MOBILE ? 80_000 : 150_000;
+const POINTS_MAX = 1500;
+/** Un point de plus dès que la trajectoire tourne de cet angle : les virages restent ronds, même de près. */
+const COS_ANGLE = Math.cos(0.9 * (Math.PI / 180));
 const LARGEUR = 2.2;
 
 /**
- * Traînées colorées. Le passé est un bloc fixe reconstruit aux 2 s hors du fil principal ;
+ * Traînées colorées. Le passé est un bloc fixe reconstruit aux 2 s, hors du fil principal ;
  * seul le petit bout qui touche l'avion est mis à jour à chaque image.
  */
 export class Trainees {
@@ -30,6 +36,8 @@ export class Trainees {
   private futur: Primitive | null = null;
   private futurFixes = new Map<number, number>();
   private prochain = 0;
+  private a = new Cartesian3();
+  private b = new Cartesian3();
   choisi: number | null = null;
 
   constructor(scene: Scene) {
@@ -37,14 +45,15 @@ export class Trainees {
     scene.primitives.add(this.tetes);
   }
 
-  noter(id: number, pos: Cartesian3, alt: number, opacite: number): void {
+  noter(id: number, pos: Cartesian3, alt: number, opacite: number, maintenant: number): void {
     let t = this.traces.get(id);
     if (!t) {
       const tete = this.tetes.add({ positions: [pos, pos], width: LARGEUR, material: Material.fromType('Color') });
-      t = { pos: [Cartesian3.clone(pos)], alt: [alt], fixes: 0, tete, opacite };
+      t = { pos: [Cartesian3.clone(pos)], alt: [alt], quand: [maintenant], fixes: 0, tete, opacite };
       this.traces.set(id, t);
     }
     t.opacite = opacite;
+    this.allonger(t, pos, alt, maintenant);
     const reste = t.pos.slice(Math.max(0, t.fixes - 1));
     reste.push(Cartesian3.clone(pos));
     t.tete.show = opacite > 0.02 && Cartesian3.distance(reste[0], pos) > 5;
@@ -57,8 +66,24 @@ export class Trainees {
     }
   }
 
-  /** Allonge chaque trace d'un point, puis lance la reconstruction. */
-  avancer(maintenant: number, positions: Iterable<[number, Cartesian3, number]>): void {
+  private allonger(t: Trace, pos: Cartesian3, alt: number, maintenant: number): void {
+    const n = t.pos.length;
+    const d = Cartesian3.distance(t.pos[n - 1], pos);
+    if (d < 6) return;
+    const attendu = maintenant - t.quand[n - 1] > 2000 && d > 25;
+    if (!attendu) {
+      if (n < 2) return;
+      Cartesian3.normalize(Cartesian3.subtract(t.pos[n - 1], t.pos[n - 2], this.a), this.a);
+      Cartesian3.normalize(Cartesian3.subtract(pos, t.pos[n - 1], this.b), this.b);
+      if (Cartesian3.dot(this.a, this.b) > COS_ANGLE) return;
+    }
+    t.pos.push(Cartesian3.clone(pos));
+    t.alt.push(alt);
+    t.quand.push(maintenant);
+  }
+
+  /** Relance la reconstruction du bloc fixe quand c'est le temps. */
+  avancer(maintenant: number): void {
     if (this.futur?.ready) {
       if (this.actuel) this.blocs.remove(this.actuel);
       this.actuel = this.futur;
@@ -71,33 +96,29 @@ export class Trainees {
     }
     if (this.futur || maintenant < this.prochain) return;
     this.prochain = maintenant + 2000;
-    for (const [id, pos, alt] of positions) {
-      const t = this.traces.get(id);
-      if (!t || Cartesian3.distance(t.pos[t.pos.length - 1], pos) < 25) continue;
-      t.pos.push(Cartesian3.clone(pos));
-      t.alt.push(alt);
-      if (t.pos.length > LONG_MAX) {
-        t.pos.shift();
-        t.alt.shift();
-        t.fixes = Math.max(0, t.fixes - 1);
-      }
+    for (const t of this.traces.values()) {
+      let vieux = Math.max(0, t.pos.length - POINTS_MAX);
+      while (vieux < t.pos.length - 1 && maintenant - t.quand[vieux] > LONG_MAX) vieux++;
+      if (!vieux) continue;
+      for (const l of [t.pos, t.alt, t.quand]) l.splice(0, vieux);
+      t.fixes = Math.max(0, t.fixes - vieux);
     }
-    this.construire();
+    this.construire(maintenant);
   }
 
-  private construire(): void {
+  private construire(maintenant: number): void {
     const instances: GeometryInstance[] = [];
     this.futurFixes.clear();
     for (const [id, t] of this.traces) {
       const n = t.pos.length;
       if (n < 2 || t.opacite < 0.05) continue;
-      const debut = id === this.choisi ? 0 : Math.max(0, n - LONG_AUTRES);
-      const positions = t.pos.slice(debut);
       const longueur = id === this.choisi ? LONG_MAX : LONG_AUTRES;
+      const debut = Math.max(0, t.quand.findIndex((q) => maintenant - q < longueur));
+      const positions = t.pos.slice(debut);
       if (positions.length < 2) continue;
       const colors = positions.map((_, k) => {
         // Selon l'âge du point, et non la longueur de la trace : sinon toute la ligne changerait de teinte aux 2 secondes.
-        const age = 1 - (positions.length - 1 - k) / longueur;
+        const age = 1 - (maintenant - t.quand[debut + k]) / longueur;
         const bout = Math.min(1, k / 3);
         return couleur(t.alt[debut + k]).withAlpha(0.95 * t.opacite * Math.pow(Math.max(0, age), 0.8) * bout);
       });

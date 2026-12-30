@@ -1,6 +1,6 @@
 # Plane-3D
 
-Les avions du Canada, des États-Unis, du Mexique et des Antilles, en direct et en 3D.
+Les avions du monde entier, en direct et en 3D.
 
 ## Lancer le site
 
@@ -41,8 +41,13 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | La météo, la pluie et la neige | `src/donnees/meteo.ts`, `src/carte/precipitations.ts` |
 | La source des données | `src/donnees/source.ts` |
 | Le mouvement | `src/mouvement/trajectoire.ts` |
-| Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/photos-usa.ts`, `src/carte/relief.ts` |
+| Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/photos-usa.ts`, `src/carte/photos-europe.ts`, `src/carte/relief.ts` |
 | La prédiction « Prochaine photo » | `src/mouvement/passages.ts` |
+| Les pistes, la finale, l'atterrissage | `src/mouvement/pistes.ts`, `src/mouvement/trajectoire.ts` |
+| Le zoom et les gestes | `src/carte/gestes.ts` |
+| La vue du hublot | `src/carte/hublot.ts` |
+| L'accueil, le tableau d'un aéroport | `src/interface/accueil.ts`, `src/interface/aeroport.ts` |
+| La netteté selon l'appareil | `Nettete` dans `src/carte/carte.ts` |
 | L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
 
 ## Les modèles 3D
@@ -61,7 +66,7 @@ Le train, les volets, les phares et les freins ne sont **pas transmis** par les 
 
 ## Mettre en ligne
 
-GitHub Pages héberge le site. Supabase héberge le **proxy** : un petit relais entre le site et adsb.fi,
+GitHub Pages héberge le site. Supabase héberge le **proxy** : un petit relais entre le site et adsb.fi (complété par adsb.lol),
 qui garde les réponses en cache pour que tous les visiteurs partagent les mêmes requêtes.
 
 ### 1. Supabase
@@ -92,15 +97,19 @@ vérifie que cette clé existe dans **Settings > API Keys**.
 Rien n'est publié automatiquement : c'est toujours toi qui lances la mise en ligne.
 Le bouton **Run workflow** apparaît quand ce fichier est sur la branche principale.
 
-**À surveiller :** un onglet ouvert fait environ 1 800 demandes à l'heure à Supabase.
+**À surveiller :** un onglet ouvert fait de 900 à 1 800 demandes à l'heure à Supabase (moitié moins quand les avions regardés volent droit).
 Vérifie la limite de ton forfait avant de partager le site à beaucoup de monde.
 
-Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) sont dans `supabase/functions/avions/logique.ts` : redéploie la fonction après un changement.
+Le point de départ est dans `src/config.ts`. Après un changement dans `supabase/functions/avions`, redéploie la fonction.
 
 ## Limites connues
 
 - Les photos à 20 cm couvrent le Grand Montréal, une partie de la Montérégie et de l'Estrie, Québec et Charlevoix. Ailleurs au Québec, l'image satellite a une précision d'environ 10 mètres.
-- « Prochaine photo » suppose que l'avion garde son cap et sa vitesse. Marge mesurée sur 24 vrais avions, respectée 9 fois sur 10 : environ ±1 s à 30 s d'avance, ±4 s à 1 minute, ±15 s à 2 minutes. Elle est bien plus grande si l'avion tourne. Au-delà de 2 minutes, c'est un ordre de grandeur.
+- « Prochaine photo » suit le virage en cours et devine la piste d'arrivée d'après les avions précédents. Marge respectée 9 fois sur 10 sur de vrais vols, en ligne droite : ±3 s à 30 s d'avance, ±6 s à 1 minute, ±15 s à 2 minutes. Plus loin, ou en virage, le site écrit « trop tôt ».
+- Quand le signal disparaît juste avant l'atterrissage, la fin (descente, toucher, freinage) est estimée et la fiche l'écrit.
+- Les heures de décollage et d'atterrissage sont observées : le site connaît seulement celles vues pendant que la page est ouverte. Aucune source gratuite ne donne l'horaire officiel. L'heure d'arrivée prévue est un calcul.
+- Un avion au sol se voit seulement si une antenne bénévole est tout près de l'aéroport. Montréal en a très peu.
+- Les retards d'aéroports viennent de la FAA : États-Unis seulement.
 - Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
 - Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
@@ -112,7 +121,7 @@ Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) s
 - Les petits avions à hélice et les hélicoptères n'ont pas de modèle 3D : ils restent en icône.
 - La météo vient des bulletins METAR, publiés chaque heure ou quand le temps change. Sans le proxy Supabase, seul le bulletin de Montréal-Trudeau est lu, avec environ une heure de retard. La pluie et la neige s'affichent seulement sous les nuages.
 - Une seule zone est chargée à la fois : 250 milles nautiques (463 km) autour de l'endroit regardé ou de l'avion choisi. Tous les visiteurs partagent la limite d'adsb.fi : s'ils regardent des régions différentes, les mises à jour ralentissent.
-- Les photos précises couvrent le sud du Québec et les États-Unis. Ailleurs, le sol vient du satellite (10 m par pixel).
+- Les photos précises couvrent le sud du Québec, les États-Unis, la France, l'Espagne, les Pays-Bas et la Suisse. Ailleurs, le sol vient du satellite (10 m par pixel).
 - La destination vient de bases publiques de trajets : elle est probable, pas certaine.
 - Les bâtiments viennent d'OpenStreetMap : ceux que personne n'a dessinés manquent. Leurs fenêtres et leurs couleurs sont inventées.
 - Les pistes sont aux vraies positions, mais le détail de leurs lumières (rampe d'approche, PAPI) est un modèle type.
@@ -121,12 +130,14 @@ Le point de départ est dans `src/config.ts`. Les limites permises (`LIMITES`) s
 
 ## Crédits et conditions
 
-- **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement.
+- **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement. Complété par [adsb.lol](https://adsb.lol), licence ODbL 1.0.
 - **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
-- **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS.
+- **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS ; France : © IGN (Licence Ouverte 2.0) ; Pays-Bas : Beeldmateriaal.nl, PDOK (CC BY 4.0) ; Suisse : © swisstopo ; Espagne : PNOA (CC BY 4.0 scne.es).
+- **Photos d'avions :** [planespotters.net](https://www.planespotters.net), © photographe nommé sur chaque image.
+- **Retards :** [FAA](https://nasstatus.faa.gov).
 - **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).
 - **Météo :** bulletins METAR publiés par [aviationweather.gov](https://aviationweather.gov) et [weather.gov](https://www.weather.gov) (NOAA).
 - **Bâtiments et voies de circulation :** [OpenFreeMap](https://openfreemap.org) [© OpenMapTiles](https://www.openmaptiles.org/) Data from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
 - **Pistes :** [OurAirports](https://ourairports.com/data/) (domaine public). Pour les mettre à jour : `node scripts/creer-pistes.mjs DOSSIER`, avec `airports.csv` et `runways.csv`.
 - **Relief :** [© Mapterhorn](https://mapterhorn.com/attribution), et en secours [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) sur AWS. La liste complète est dans le site, sous « Tous les crédits ».
-- **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), police B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).
+- **Outils :** [CesiumJS](https://cesium.com/platform/cesiumjs/) (Apache 2.0), polices Sora, Figtree et B612 (OFL), géoïde EGM96 par [egm96-universal](https://github.com/nicolas-van/egm96-universal) (MIT).

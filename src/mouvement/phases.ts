@@ -53,6 +53,9 @@ export class Phases {
     phares: 0, logo: 0, hublots: 0, moteurs: 'marche', tempsMoteurs: 0, roues: 0, feux: 0, gouvernes: 0,
   };
   private neuf = true;
+  /** 1 = départ, -1 = arrivée. Gardé pendant les paliers, fréquents avant un atterrissage. */
+  private sens = 0;
+  private voletsArrivee = 0;
   private trainSorti = true;
   private vientDuVol = false;
   private depuisContact = 0;
@@ -87,17 +90,29 @@ export class Phases {
     const descend = s.montee < -0.8;
     const monte = s.montee > 1;
 
-    // Train : sort vers 600 m en approche, rentre juste après le décollage.
-    if (auSol || (descend && s.hauteur < 620)) this.trainSorti = true;
-    else if ((monte && s.hauteur > 45) || s.hauteur > 1000 || (this.neuf && s.hauteur > 620)) this.trainSorti = false;
+    if (auSol) this.sens = this.vientDuVol ? -1 : 1;
+    else if (s.montee > 2.5) this.sens = 1;
+    else if (s.montee < -1.5) this.sens = -1;
+    const arrive = !auSol && this.sens < 0 && !monte;
+    if (!arrive) this.voletsArrivee = 0;
+
+    // Train : rentré dès que l'avion monte pour de bon ; sorti vers 2 000 pi en approche.
+    if (auSol || (arrive && s.hauteur < 620 && s.vitesse < 125)) this.trainSorti = true;
+    else if ((s.montee > 1.5 && s.hauteur > 15) || s.hauteur > 1000 || (this.neuf && !(s.hauteur < 620 && s.vitesse < 105))) this.trainSorti = false;
 
     const freine = auSol && this.vientDuVol && !this.ralenti && s.vitesse > 32;
     let volets = 0;
-    if (auSol) volets = this.vientDuVol ? (!this.ralenti ? 1 : s.vitesse > 20 ? 0.4 : 0) : c.moteurs !== 'arret' ? 0.4 : 0;
-    else if (monte) volets = s.hauteur < 450 ? 0.4 : 0;
-    else if (s.hauteur < 450) volets = 1;
-    else if (s.hauteur < 900) volets = s.vitesse < 115 ? 0.6 : 0.2;
-    else if (s.hauteur < 1500 && s.vitesse < 120) volets = 0.2;
+    // Au sol : sortis avant le décollage ; pleins à l'atterrissage, rentrés une fois la piste quittée.
+    if (auSol) volets = this.vientDuVol ? (this.ralenti ? 0 : 1) : c.moteurs !== 'arret' ? 0.4 : 0;
+    // Départ : position de décollage jusqu'à 1 000 pi, puis rentrés par étapes pendant l'accélération.
+    else if (this.sens > 0) volets = s.hauteur < 300 ? 0.4 : s.hauteur < 900 && s.vitesse < 108 ? 0.2 : 0;
+    // Arrivée : par étapes, chacune sous sa vitesse limite. Tout est sorti avant 1 000 pi (approche stabilisée).
+    else if (arrive) {
+      const { hauteur: h, vitesse: v } = s;
+      const etape = h < 600 && v < 95 ? 1 : h < 760 && v < 102 ? 0.7 : h < 1200 && v < 113 ? 0.4 : h < 2100 && v < 125 ? 0.2 : 0;
+      // Un pilote ne rentre pas les volets pour un petit coup de vitesse.
+      volets = this.voletsArrivee = Math.max(etape, this.voletsArrivee);
+    }
 
     const arrondi = auSol || !descend ? 0 : borner((14 - s.hauteur) / 11, 0, 1);
     const portance = auSol ? borner(s.vitesse / 78, 0, 1) ** 2 : 1;
@@ -108,7 +123,7 @@ export class Phases {
       c[cle] = direct ? but : vers(c[cle], but, dt / duree);
     };
     regler('train', this.trainSorti ? 1 : 0, 8);
-    regler('volets', volets, 10);
+    regler('volets', volets, 24);
     regler('aerofreins', freine ? 1 : 0, 0.8);
     regler('inverseurs', freine && this.depuisContact > 0.8 ? 1 : 0, 1.5);
     regler('suspension', auSol ? 1 : 0, 1.5);

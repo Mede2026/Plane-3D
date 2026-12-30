@@ -31,6 +31,7 @@ export class Interrogation {
     private surLot: (lot: Lot) => void,
     private surStatut: (s: Statut) => void,
     private maintenant: () => number = Date.now,
+    private intervalle: () => number = () => INTERVALLE_MS,
   ) {}
 
   demarrer(): void {
@@ -62,13 +63,16 @@ export class Interrogation {
       expire = true;
       ctrl.abort();
     }, DELAI_REPONSE);
-    this.pasAvant = this.maintenant() + INTERVALLE_MS;
+    const depart = this.maintenant();
+    this.pasAvant = depart + INTERVALLE_MS;
     try {
       const lot = await this.charger(ctrl.signal);
       if (this.requete !== ctrl) return;
       this.echecs = 0;
       this.surStatut({ etat: 'direct' });
       this.surLot(lot);
+      // Demandé après la réponse : on sait maintenant si les avions regardés manœuvrent.
+      this.pasAvant = depart + this.intervalle();
     } catch (e) {
       if (this.requete !== ctrl || (ctrl.signal.aborted && !expire)) return;
       this.echecs++;

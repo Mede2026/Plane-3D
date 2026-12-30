@@ -15,26 +15,26 @@ const avion = (p: Partial<Releve>): Releve => ({
 describe('passage à photographier', () => {
   it('donne l’heure exacte d’un passage à la verticale', () => {
     // 20 km à 200 m/s = 100 s, comptées à partir de l'âge réel de la position.
-    const p = prevoir(avion({}), 3000, 0, ICI, 0, 1_003_000)!;
+    const p = prevoir(avion({}), { alt: 3000, virage: 0 }, ICI, 0, 1_003_000)!;
     expect(p.quandMs).toBeCloseTo(1_100_000, -1);
     expect(p.hauteurDeg).toBeCloseTo(90, 0);
     expect(p.distanceM).toBeCloseTo(3000, 0);
   });
   it('indique de quel côté regarder', () => {
     const lon = -73.5 + 3000 / (M_LAT * Math.cos((45.5 * Math.PI) / 180));
-    const p = prevoir(avion({ lon }), 3000, 0, ICI, 0, 1_000_000)!;
+    const p = prevoir(avion({ lon }), { alt: 3000, virage: 0 }, ICI, 0, 1_000_000)!;
     expect(p.directionDeg).toBeCloseTo(90, 0);
     expect(p.hauteurDeg).toBeCloseTo(45, 0);
   });
   it('ignore un avion qui s’éloigne, au sol, trop bas ou trop loin', () => {
-    expect(prevoir(avion({ route: 180 }), 3000, 0, ICI, 0, 1_000_000)).toBeNull();
-    expect(prevoir(avion({ auSol: true }), 0, 0, ICI, 0, 1_000_000)).toBeNull();
-    expect(prevoir(avion({ lon: -73.3 }), 1000, 0, ICI, 0, 1_000_000)).toBeNull();
-    expect(prevoir(avion({ lat: 40 }), 3000, 0, ICI, 0, 1_000_000)).toBeNull();
+    expect(prevoir(avion({ route: 180 }), { alt: 3000, virage: 0 }, ICI, 0, 1_000_000)).toBeNull();
+    expect(prevoir(avion({ auSol: true }), { alt: 0, virage: 0 }, ICI, 0, 1_000_000)).toBeNull();
+    expect(prevoir(avion({ lon: -73.3 }), { alt: 1000, virage: 0 }, ICI, 0, 1_000_000)).toBeNull();
+    expect(prevoir(avion({ lat: 40 }), { alt: 3000, virage: 0 }, ICI, 0, 1_000_000)).toBeNull();
   });
   it('est moins sûr de lui quand l’avion tourne ou est loin', () => {
-    const droit = prevoir(avion({}), 3000, 0, ICI, 0, 1_000_000)!;
-    const tourne = prevoir(avion({}), 3000, 1.2, ICI, 0, 1_000_000)!;
+    const droit = prevoir(avion({}), { alt: 3000, virage: 0 }, ICI, 0, 1_000_000)!;
+    const tourne = prevoir(avion({}), { alt: 3000, virage: 1.2 }, ICI, 0, 1_000_000)!;
     expect(tourne.margeS).toBeGreaterThan(droit.margeS);
   });
 });

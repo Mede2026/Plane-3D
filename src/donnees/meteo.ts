@@ -26,6 +26,8 @@ export interface Bulletin {
   couvert: number;
   /** Mètres au-dessus de l'aéroport. */
   plafondM: number | null;
+  /** Pression au niveau de la mer, en hPa : corrige l'altitude des avions. */
+  pressionHpa: number | null;
 }
 
 const COUVERT: Record<string, number> = { FEW: 0.2, SCT: 0.45, BKN: 0.75, OVC: 1, VV: 1 };
@@ -35,7 +37,7 @@ const PHENOMENE = /^([-+])?(VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?((?:DZ|RA|SN|SG|IC|PL|
 export function lireMetar(brut: string): Omit<Bulletin, 'aeroport' | 'lat' | 'lon' | 'quandMs'> {
   const b = {
     brut, temperature: null as number | null, ventDe: null as number | null, ventKt: 0, rafalesKt: null as number | null,
-    visibiliteKm: null as number | null, pluie: 0, neige: 0, orage: false, brouillard: false, verglas: false, couvert: 0, plafondM: null as number | null,
+    visibiliteKm: null as number | null, pluie: 0, neige: 0, orage: false, brouillard: false, verglas: false, couvert: 0, plafondM: null as number | null, pressionHpa: null as number | null,
   };
   const mots = brut.split(/\s+RMK\b/)[0].split(/\s+/).slice(1);
   mots.forEach((mot, i) => {
@@ -49,6 +51,8 @@ export function lireMetar(brut: string): Omit<Bulletin, 'aeroport' | 'lat' | 'lo
       b.visibiliteKm = (m[1] ? Number(m[1]) : entier + Number(m[2]) / Number(m[3])) * 1.609;
     } else if ((m = mot.match(/^(M?\d{2})\/(M?\d{2})?$/))) {
       b.temperature = Number(m[1].replace('M', '-')) || 0;
+    } else if ((m = mot.match(/^([AQ])(\d{4})$/))) {
+      b.pressionHpa = m[1] === 'Q' ? Number(m[2]) : (Number(m[2]) / 100) * 33.8639;
     } else if ((m = mot.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3})/))) {
       b.couvert = Math.max(b.couvert, COUVERT[m[1]]);
       if (COUVERT[m[1]] >= 0.75) b.plafondM = Math.min(b.plafondM ?? Infinity, Number(m[2]) * 30.48);
@@ -68,17 +72,24 @@ export function lireMetar(brut: string): Omit<Bulletin, 'aeroport' | 'lat' | 'lo
 
 const FORCES = (f: number) => (f < 0.5 ? ' faible' : f > 0.9 ? ' forte' : '');
 
-export function resumer(b: Bulletin): string {
+function ciel(b: Bulletin): string {
   const temps: string[] = [];
   if (b.orage) temps.push('orage');
   if (b.pluie) temps.push(`${b.verglas ? 'pluie verglaçante' : 'pluie'}${FORCES(b.pluie)}`);
   if (b.neige) temps.push(`neige${FORCES(b.neige)}`);
   if (b.brouillard) temps.push('brouillard');
   if (!temps.length) temps.push(b.couvert >= 0.95 ? 'couvert' : b.couvert >= 0.7 ? 'nuageux' : b.couvert > 0.3 ? 'quelques nuages' : 'dégagé');
+  return temps.join(' et ');
+}
+
+/** Pour l'accueil : « -3° », « quelques nuages ». */
+export const resumerCourt = (b: Bulletin) => ({ temperature: b.temperature === null ? '–' : `${b.temperature}°`, ciel: ciel(b) });
+
+export function resumer(b: Bulletin): string {
   const kmh = (kt: number) => Math.round(kt * 1.852);
   const vent = b.ventKt === 0 ? 'vent nul' : `vent ${kmh(b.ventKt)}${b.rafalesKt ? `, rafales ${kmh(b.rafalesKt)}` : ''} km/h`;
   const heure = new Date(b.quandMs).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' }).replace(/\s/g, '\u00a0');
-  return `${b.aeroport} · ${b.temperature === null ? '' : `${b.temperature} °C · `}${temps.join(' et ')} · ${vent} · ${heure}`;
+  return `${b.aeroport} · ${b.temperature === null ? '' : `${b.temperature} °C · `}${ciel(b)} · ${vent} · ${heure}`;
 }
 
 const PROXY: string | undefined = import.meta.env.VITE_PROXY_AVIONS;

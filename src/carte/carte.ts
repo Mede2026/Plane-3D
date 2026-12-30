@@ -6,6 +6,7 @@ import { ZONE } from '../config';
 import { adoucir } from '../mouvement/angles';
 import { MOBILE } from '../appareil';
 import { couchesQuebec } from './photos-quebec';
+import { couchesEurope } from './photos-europe';
 import { couchesUsa } from './photos-usa';
 import { creerRelief } from './relief';
 
@@ -40,8 +41,7 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   ajouterImagesPrecises(carte);
   scene.globe.baseColor = Color.fromCssColorString('#0b1620');
   scene.globe.depthTestAgainstTerrain = true;
-  scene.globe.maximumScreenSpaceError = MOBILE ? 2.6 : 1.8;
-  scene.globe.tileCacheSize = MOBILE ? 80 : 200;
+  scene.globe.tileCacheSize = MOBILE ? 110 : 200;
   scene.globe.preloadSiblings = false;
   if (scene.sun) scene.sun.show = false;
   if (scene.moon) scene.moon.show = false;
@@ -70,10 +70,9 @@ export function creerCarte(conteneur: HTMLElement): CesiumWidget {
   });
 
   const c = scene.screenSpaceCameraController;
-  c.minimumZoomDistance = 60;
+  c.minimumZoomDistance = 30;
   c.maximumZoomDistance = 25_000_000;
   c.inertiaSpin = 0.92;
-  c.inertiaZoom = 0.85;
 
   return carte;
 }
@@ -85,6 +84,7 @@ const FONDU = { debut: 48_000, plein: 28_000 };
 
 /** Photos aériennes (20 cm à 1 m par pixel), chargées seulement quand on s'approche. */
 function ajouterImagesPrecises(carte: CesiumWidget): void {
+  for (const c of couchesEurope(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
   for (const c of couchesUsa(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
   for (const c of couchesQuebec(TERRAIN_PROCHE)) carte.imageryLayers.add(c);
 
@@ -135,63 +135,72 @@ export function recentrer(carte: CesiumWidget, arrivee = false): void {
   allerA(carte, ZONE.lat, ZONE.lon, arrivee ? 4.2 : 1.8);
 }
 
-/** Garde une image fluide : baisse la netteté si l'appareil n'arrive pas à suivre. */
-export function surveillerQualite(carte: CesiumWidget, occupe: () => boolean): void {
-  const dprMax = MOBILE ? 1.75 : 2;
-  const mini = Math.min(1, 1 / devicePixelRatio);
-  let echelle = Math.min(1, dprMax / devicePixelRatio);
-  carte.resolutionScale = echelle;
-  const cible = MOBILE ? 32 : 50;
+/** Netteté : points par pixel d'écran et finesse du sol, de la plus belle à la plus légère. */
+const NIVEAUX = MOBILE
+  ? [{ dpr: 2.25, sol: 1.7 }, { dpr: 2, sol: 2 }, { dpr: 1.6, sol: 2.3 }, { dpr: 1.3, sol: 2.6 }, { dpr: 1, sol: 3 }]
+  : [{ dpr: 2, sol: 1.8 }, { dpr: 1.6, sol: 1.8 }, { dpr: 1.3, sol: 2 }, { dpr: 1, sol: 2.2 }];
+/** Au-delà, un grand écran de tablette demande trop de mémoire à Safari. */
+const PIXELS_MAX = MOBILE ? 3_600_000 : 9_000_000;
+
+/**
+ * Choisit le niveau de netteté d'après les images par seconde. Descend si l'appareil peine, remonte s'il est à l'aise,
+ * mais ne retente pas sans fin un niveau où il a déjà peiné.
+ */
+export class Nettete {
+  private lent = 0;
+  private vite = 0;
+  private echecs: number[] = [];
+  constructor(public niveau: number, private dernier: number, private cible: number) {}
+
+  /** Une mesure toutes les 2 secondes. Renvoie vrai si le niveau change. */
+  mesurer(ips: number): boolean {
+    this.lent = ips < this.cible ? this.lent + 1 : 0;
+    this.vite = ips > 52 ? this.vite + 1 : 0;
+    if (this.lent >= 2 && this.niveau < this.dernier) {
+      this.echecs[this.niveau] = (this.echecs[this.niveau] ?? 0) + 1;
+      this.niveau++;
+    } else if (this.vite >= 4 && this.niveau > 0 && (this.echecs[this.niveau - 1] ?? 0) < 2) this.niveau--;
+    else return false;
+    this.lent = this.vite = 0;
+    return true;
+  }
+}
+
+/** Garde une image fluide et aussi nette que l'appareil le permet. `fige` : ne rien changer pendant une animation. */
+export function surveillerQualite(carte: CesiumWidget, occupe: () => boolean, fige: () => boolean): void {
+  const { scene } = carte;
+  const nettete = new Nettete(MOBILE ? 1 : 0, NIVEAUX.length - 1, MOBILE ? 32 : 50);
+  const appliquer = () => {
+    const { dpr, sol } = NIVEAUX[nettete.niveau];
+    const pixels = innerWidth * innerHeight * devicePixelRatio ** 2;
+    carte.resolutionScale = Math.min(1, dpr / devicePixelRatio, Math.sqrt(PIXELS_MAX / pixels));
+    scene.globe.maximumScreenSpaceError = sol;
+  };
+  appliquer();
+  addEventListener('resize', appliquer);
   let images = 0;
   let debut = performance.now();
-  let lent = 0;
   let touche = performance.now();
-  for (const nom of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(nom, () => (touche = performance.now()), { passive: true });
-  document.addEventListener('visibilitychange', () => {
+  const recommencer = () => {
     images = 0;
     debut = performance.now();
-  });
-  carte.scene.postRender.addEventListener(() => {
+  };
+  for (const nom of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(nom, () => (touche = performance.now()), { passive: true });
+  document.addEventListener('visibilitychange', recommencer);
+  scene.postRender.addEventListener(() => {
     // Sur téléphone, 30 images par seconde suffisent quand on regarde sans toucher : la batterie dure plus longtemps.
     const repos = MOBILE && !occupe() && performance.now() - touche > 3000;
     if (repos !== (carte.targetFrameRate === 30)) {
       carte.targetFrameRate = (repos ? 30 : undefined) as number;
-      images = 0;
-      debut = performance.now();
+      recommencer();
     }
-    if (repos) return;
+    // Un chargement ralentit l'appareil un moment : ce n'est pas une raison de rendre l'image floue.
+    if (repos || fige() || !scene.globe.tilesLoaded) return recommencer();
     images++;
     const t = performance.now() - debut;
     if (t < 2000) return;
     const ips = (images * 1000) / t;
-    images = 0;
-    debut = performance.now();
-    lent = ips < cible && carte.scene.globe.tilesLoaded ? lent + 1 : 0;
-    if (lent >= 2 && echelle > mini) {
-      echelle = Math.max(mini, echelle * 0.82);
-      carte.resolutionScale = echelle;
-      lent = 0;
-    }
-  });
-}
-
-/** Zoom doux pour les boutons + et −. `facteur` < 1 rapproche, > 1 éloigne. */
-export function zoomer(carte: CesiumWidget, facteur: number, poursuite: boolean): void {
-  const { scene, camera } = carte;
-  let reste = Math.log(facteur);
-  const fin = scene.preUpdate.addEventListener(() => {
-    const pas = Math.abs(reste) < 0.01 ? reste : reste * 0.18;
-    reste -= pas;
-    let distance: number;
-    if (poursuite) distance = Cartesian3.magnitude(camera.position);
-    else {
-      const centre = camera.getPickRay(new Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2));
-      const p = centre && scene.globe.pick(centre, scene);
-      distance = p ? Cartesian3.distance(p, camera.positionWC) : camera.positionCartographic.height;
-    }
-    const { minimumZoomDistance: min, maximumZoomDistance: max } = scene.screenSpaceCameraController;
-    const but = Math.min(max, Math.max(min, distance * Math.exp(pas)));
-    camera.zoomIn(distance - but);
-    if (reste === 0) fin();
+    recommencer();
+    if (nettete.mesurer(ips)) appliquer();
   });
 }

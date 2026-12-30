@@ -1,5 +1,6 @@
 // Renseignements qui ne viennent pas de l'avion lui-même : trajet, propriétaire, photo.
 // Sources sans compte ni clé, consultées seulement quand on touche un avion.
+import { ecart } from '../mouvement/angles';
 import { distanceM } from '../mouvement/trajectoire';
 
 export interface Aeroport {
@@ -36,7 +37,7 @@ function lire(url: string): Promise<Json | null> {
         return null;
       });
     memoire.set(url, p);
-    if (memoire.size > 200) memoire.delete(memoire.keys().next().value!);
+    if (memoire.size > 600) memoire.delete(memoire.keys().next().value!);
   }
   return p;
 }
@@ -53,9 +54,27 @@ export interface Ici {
   lat: number;
   lon: number;
   monteeMs?: number | null;
+  /** Direction du déplacement, en degrés. */
+  route?: number | null;
+  auSol?: boolean;
 }
 /** Distance d'un aéroport où une montée ou une descente révèle un départ ou une arrivée. */
 const APPROCHE = 60_000;
+/** Loin de ses deux aéroports, un avion ne leur tourne pas le dos. */
+const CROISIERE = 80_000;
+
+function cap(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180;
+  const x = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const y = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return Math.atan2(x, y) / r;
+}
+
+/** Vrai si l'avion vole dans le mauvais sens pour cette destination. */
+export function tourneLeDos(t: Trajet, ici: Ici): boolean {
+  if (ici.route == null || ici.auSol || d(t.a, ici) < CROISIERE || d(t.de, ici) < CROISIERE) return false;
+  return Math.abs(ecart(cap(ici, t.a), ici.route)) > 90;
+}
 
 /**
  * Les bases de trajets se trompent souvent (un numéro de vol change de ville).
@@ -70,6 +89,7 @@ export function choisirTrajet(candidats: Trajet[], ici: Ici): Trajet | null {
     // Descendre près du départ, ou monter près de l'arrivée : ce n'est pas ce trajet.
     const v = ici.monteeMs ?? 0;
     if (direct > 2 * APPROCHE && ((v < -1.5 && d(t.de, ici) < APPROCHE) || (v > 1.5 && d(t.a, ici) < APPROCHE))) continue;
+    if (tourneLeDos(t, ici)) continue;
     const detour = d(t.de, ici) + d(t.a, ici) - direct;
     if (detour < Math.max(120_000, direct * 0.12) && detour < min - 1000) {
       min = detour;
@@ -83,16 +103,10 @@ function troncons(liste: Aeroport[], source: string): Trajet[] {
   return liste.slice(1).map((a, i) => ({ de: liste[i], a, source }));
 }
 
-export async function chargerInfos(hex: string, indicatif: string | null, ici: Ici): Promise<Infos> {
-  const vol = indicatif && /^[A-Z]{3}\d[A-Z\d]{0,4}$/.test(indicatif) ? indicatif : null;
-  const oaci = /^[0-9a-f]{6}$/i.test(hex) ? hex : null;
-  const [vrs, base] = await Promise.all([
-    vol ? lire(`https://vrs-standing-data.adsb.lol/routes/${vol.slice(0, 2)}/${vol}.json`) : null,
-    oaci ? lire(`https://api.adsbdb.com/v0/aircraft/${oaci}${vol ? `?callsign=${vol}` : ''}`) : null,
-  ]);
-  const avion: Json | undefined = base?.response?.aircraft;
-  const route: Json | undefined = base?.response?.flightroute;
+const lireVrs = (vol: string) => lire(`https://vrs-standing-data.adsb.lol/routes/${vol.slice(0, 2)}/${vol}.json`);
+const estVol = (indicatif: string | null) => (indicatif && /^[A-Z]{3}\d[A-Z\d]{0,4}$/.test(indicatif) ? indicatif : null);
 
+function trajetsDe(vrs: Json | null, route: Json | undefined): Trajet[] {
   const candidats: Trajet[] = [];
   if (Array.isArray(vrs?._airports)) {
     candidats.push(...troncons(vrs._airports.map((a: Json) => ({ code: a.iata || a.icao, ville: a.location, lat: a.lat, lon: a.lon })), 'VRS'));
@@ -101,6 +115,39 @@ export async function chargerInfos(hex: string, indicatif: string | null, ici: I
     const lireA = (a: Json) => ({ code: a.iata_code || a.icao_code, ville: a.municipality, lat: a.latitude, lon: a.longitude });
     candidats.push(...troncons([route.origin, route.midpoint, route.destination].filter(Boolean).map(lireA), 'adsbdb'));
   }
+  return candidats;
+}
+
+/** Trajets possibles d'un vol, pour le tableau d'un aéroport. */
+export async function chargerTrajets(indicatif: string | null): Promise<Trajet[]> {
+  const vol = estVol(indicatif);
+  if (!vol) return [];
+  // adsbdb connaît plus de vols (32 sur 36 lors d'un essai autour de Montréal, contre 20).
+  const base = trajetsDe(null, (await lire(`https://api.adsbdb.com/v0/callsign/${vol}`))?.response?.flightroute);
+  return base.length ? base : trajetsDe(await lireVrs(vol), undefined);
+}
+
+/** Photo de cet avion précis. Affichée avec le nom du photographe et un lien vers sa page, comme l'exige planespotters.net. */
+export async function chargerPhoto(hex: string): Promise<{ image: string; page: string; auteur: string } | null> {
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return null;
+  const p = (await lire(`https://api.planespotters.net/pub/photos/hex/${hex}`))?.photos?.[0];
+  const image = p?.thumbnail_large?.src;
+  const sure = (u: unknown, hote: RegExp) => typeof u === 'string' && URL.canParse(u) && new URL(u).protocol === 'https:' && hote.test(new URL(u).hostname);
+  if (!sure(image, /\.plnspttrs\.net$/) || !sure(p.link, /(^|\.)planespotters\.net$/) || typeof p.photographer !== 'string') return null;
+  return { image, page: p.link, auteur: p.photographer };
+}
+
+export async function chargerInfos(hex: string, indicatif: string | null, ici: Ici): Promise<Infos> {
+  const vol = estVol(indicatif);
+  const oaci = /^[0-9a-f]{6}$/i.test(hex) ? hex : null;
+  const [vrs, base] = await Promise.all([
+    vol ? lireVrs(vol) : null,
+    oaci ? lire(`https://api.adsbdb.com/v0/aircraft/${oaci}${vol ? `?callsign=${vol}` : ''}`) : null,
+  ]);
+  const avion: Json | undefined = base?.response?.aircraft;
+  const route: Json | undefined = base?.response?.flightroute;
+
+  const candidats = trajetsDe(vrs, route);
 
   const vignette = avion?.url_photo_thumbnail;
   const no = typeof vignette === 'string' ? /^https:\/\/airport-data\.com\/images\/[\w/]*\/(\d+)\.jpg$/.exec(vignette) : null;

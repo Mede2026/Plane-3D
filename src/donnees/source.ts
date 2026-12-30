@@ -1,4 +1,4 @@
-// SEUL fichier qui connaît adsb.fi. Pour changer de source, remplace-le
+// SEUL fichier qui connaît adsb.fi (et adsb.lol, qui le complète dans le proxy). Pour changer de source, remplace-le
 // par un fichier qui exporte aussi `chargerAvions`, `CREDIT` et `sourceDisponible`.
 // Doc : https://github.com/adsbfi/opendata
 import { noeudsVersMs, piedsMinVersMs, piedsVersMetres } from '../mouvement/unites';

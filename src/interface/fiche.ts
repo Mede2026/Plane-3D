@@ -1,10 +1,12 @@
 import { CATALOGUE, type ChoixModele } from '../carte/modeles';
 import { rvb } from '../carte/couleurs';
-import { type Infos, chargerInfos, distanceSphere } from '../donnees/infos';
+import { type Aeroport, type Infos, chargerInfos, chargerPhoto, distanceSphere } from '../donnees/infos';
 import type { Livree } from '../carte/livrees';
 import type { Rarete } from '../donnees/rares';
 import type { Releve } from '../donnees/types';
 import type { Passage } from '../mouvement/passages';
+import type { Vol } from '../mouvement/journal';
+import type { Etat } from '../mouvement/trajectoire';
 import { sections } from './details';
 import * as f from './format';
 import { heureExacte, rebours } from './photo';
@@ -16,6 +18,34 @@ const LIGNES = [
   ['cap', 'Cap', f.cap],
 ] as const;
 
+/** Sous 18 000 pi, un altimètre se règle sur la pression du jour. Au-dessus, tous utilisent 1013 hPa. */
+const TRANSITION_M = 5_486;
+const M_PAR_HPA = 8.23;
+/** S'éloigner d'autant de la destination prouve qu'elle est fausse. */
+const ELOIGNEMENT = 40_000;
+
+export interface Situation {
+  etat: Etat;
+  altM: number;
+  hauteurSolM: number;
+  passage: Passage | null;
+  maintenant: number;
+  /** Pression au sol, en hPa. */
+  pressionHpa: number | null;
+  /** Décollage et atterrissage vus depuis que la page est ouverte. */
+  vol: Vol;
+  /** Distance à voler jusqu'à la piste, en mètres. */
+  resteM: number | null;
+}
+
+/** Les valeurs de l'instant affiché, entre deux relevés : elles changent en continu. */
+export function enDirect({ etat: e, pressionHpa }: Pick<Situation, 'etat' | 'pressionHpa'>): Releve {
+  const r = e.releve;
+  let p = e.pression;
+  if (p !== null && p < TRANSITION_M && pressionHpa !== null) p += (pressionHpa - 1013.25) * M_PAR_HPA;
+  return { ...r, auSol: e.sol > 0.5, altPressionM: p, vitesseMs: r.vitesseMs === null ? null : e.vitesse, route: r.route === null ? null : e.route, capVrai: r.capVrai === null ? null : e.cap, monteeMs: r.monteeMs === null ? null : e.vz };
+}
+
 /** Fiche de l'avion choisi. Textes insérés avec textContent : aucun HTML venu d'Internet. */
 export class Fiche {
   private q: <T extends Element = HTMLElement>(s: string) => T;
@@ -23,29 +53,35 @@ export class Fiche {
   private livree: Livree | null = null;
   private infosDe = '';
   private infos: Infos | null = null;
+  private plusPres = Infinity;
+  private devinee: Aeroport | null = null;
+  private hauteurSol: number | null = null;
 
   constructor(
     private el: HTMLElement,
-    actions: { fermer: () => void; suivre: () => void; trajet: () => void },
+    actions: { fermer: () => void; suivre: () => void; trajet: () => void; hublot: () => void },
   ) {
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div>
         <button type="button" class="fermer" aria-label="Fermer la fiche"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
+      <a class="cliche" target="_blank" rel="noopener" hidden><img alt="" loading="lazy" referrerpolicy="no-referrer"><small></small></a>
       <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
       <p class="arrivee"></p>
       <p class="rare" hidden></p>
       <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
       <p class="proche" hidden></p>
       <p class="approche" hidden></p>
-      <p class="perdu" hidden>Signal perdu : aucune antenne ne capte cet avion en ce moment. C’est fréquent près du sol.</p>
+      <p class="perdu" hidden></p>
       <div class="actions"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
         <button type="button" class="bouton voir-trajet" hidden>Où il va</button>
+        <button type="button" class="bouton hublot-bouton" hidden>Hublot</button>
         <button type="button" class="bouton plus" aria-expanded="false">Plus d’infos</button></div>
       <div class="tout" hidden><a class="photo" target="_blank" rel="noopener" hidden>Voir une photo de cet avion sur airport-data.com</a><div class="sections"></div></div>`;
     this.q = (s) => el.querySelector(s)!;
     this.q<HTMLButtonElement>('.fermer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.suivre').onclick = actions.suivre;
     this.q<HTMLButtonElement>('.voir-trajet').onclick = actions.trajet;
+    this.q<HTMLButtonElement>('.hublot-bouton').onclick = actions.hublot;
     const plus = this.q<HTMLButtonElement>('.plus');
     plus.onclick = () => {
       const ouvert = this.q('.tout').hidden;
@@ -56,10 +92,18 @@ export class Fiche {
     };
   }
 
-  montrer(r: Releve, altM: number, passage: Passage | null, maintenant: number, visible: boolean, { choix, livree, rare }: { choix: ChoixModele | null; livree: Livree | null; rare: Rarete | null }): void {
+  montrer(s: Situation, { choix, livree, rare }: { choix: ChoixModele | null; livree: Livree | null; rare: Rarete | null }): void {
+    const { altM, passage, maintenant, etat } = s;
+    const r = etat.releve;
+    const direct = enDirect(s);
+    this.hauteurSol = s.hauteurSolM;
     this.el.style.setProperty('--teinte', `rgb(${rvb(r.auSol ? 0 : altM).join(' ')})`);
     this.el.hidden = false;
-    this.q('.perdu').hidden = visible;
+    const perdu = !etat.visible
+      ? 'Signal perdu : aucune antenne ne capte cet avion en ce moment. C’est fréquent près du sol.'
+      : etat.estime ? `Position estimée : plus de signal depuis quelques secondes.${direct.auSol ? ' Dernière place connue.' : ''}` : '';
+    this.q('.perdu').hidden = !perdu;
+    if (perdu && this.q('.perdu').textContent !== perdu) this.q('.perdu').textContent = perdu;
     this.livree = livree;
     const special = rare ? `★ ${rare.nom} : ${rare.raison}` : '';
     this.q('.rare').hidden = !rare;
@@ -72,30 +116,53 @@ export class Fiche {
     proche.hidden = !passage || passage.quandMs < maintenant - 3000;
     if (passage) proche.textContent = `Passe près de toi à ${heureExacte(passage.quandMs)} (${rebours(passage.quandMs - maintenant)})`;
     this.demanderInfos(r);
-    this.ecrireArrivee(r, maintenant);
+    this.ecrireArrivee(direct, maintenant, s.resteM, s.vol);
+    for (const [id, , lire] of LIGNES) this.valeur(this.q(`[data-id=${id}]`), lire(direct));
     if (r === this.dernier) return;
     this.dernier = r;
     this.q('h2').textContent = r.indicatif ?? r.immatriculation ?? r.hex.toUpperCase();
     this.entete(r);
-    for (const [id, , lire] of LIGNES) this.valeur(this.q(`[data-id=${id}]`), lire(r));
     if (!this.q('.tout').hidden) this.dessinerTout(r);
   }
 
-  /** Aéroport d'arrivée probable de l'avion affiché. */
-  get arrivee() {
-    return this.infos?.trajet?.a ?? null;
+  /** Aéroport d'arrivée de l'avion affiché : celui du vol, sinon celui vers lequel il descend. */
+  get arrivee(): Aeroport | null {
+    return this.infos?.trajet?.a ?? this.devinee;
+  }
+  /** Vrai si aucune base ne donne la destination : on peut alors la deviner. */
+  get sansTrajet(): boolean {
+    return this.infos !== null && !this.infos.trajet;
+  }
+  deviner(a: Aeroport | null): void {
+    this.devinee = a;
   }
 
-  private ecrireArrivee(r: Releve, maintenant: number): void {
+  private ecrireArrivee(r: Releve, maintenant: number, resteM: number | null, moments: Vol): void {
+    const vol = this.infos?.trajet;
+    if (vol && !r.auSol) {
+      const d = distanceSphere(r.lat, r.lon, vol.a.lat, vol.a.lon);
+      this.plusPres = Math.min(this.plusPres, d);
+      if (d > this.plusPres + ELOIGNEMENT) {
+        this.infos!.trajet = null;
+        this.q('.trajet').hidden = true;
+      }
+    }
     const { arrivee } = this;
     const el = this.q('.arrivee');
     this.q('.voir-trajet').hidden = !arrivee;
     let texte = '';
     if (arrivee) {
-      const d = distanceSphere(r.lat, r.lon, arrivee.lat, arrivee.lon);
-      texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
-      if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, vers ${heureExacte(maintenant + (d / r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
-    } else if (this.infos) texte = r.auSol ? 'Destination non disponible.' : 'Destination non disponible. La ligne bleue montre sa direction pour les 5 prochaines minutes.';
+      const d = resteM ?? distanceSphere(r.lat, r.lon, arrivee.lat, arrivee.lon);
+      texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : !vol || !this.infos?.trajet ? `Il descend vers ${arrivee.ville} (${arrivee.code}), d’après sa trajectoire : encore ${Math.round(d / 1000)} km` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
+      if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, vers ${heureExacte(maintenant + dureeVol(d, r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
+    } else if (this.infos) {
+      const ligne = /^[A-Z]{3}\d/.test(r.indicatif ?? '');
+      texte = ligne ? 'Destination absente des bases gratuites.' : 'Vol privé : sa destination n’est pas publique.';
+      if (!r.auSol) texte += ' La ligne bleue montre sa direction pour les 5 prochaines minutes. L’aéroport s’affichera quand il descendra vers une piste.';
+    }
+    const hm = (ms: number) => heureExacte(ms).slice(0, 5);
+    if (moments.atterri) texte = `Atterri à ${hm(moments.atterri)}${moments.estime ? ' (estimation)' : ''}. ${texte}`;
+    else if (moments.decolle) texte = `Décollé à ${hm(moments.decolle)}. ${texte}`;
     if (el.textContent !== texte) el.textContent = texte;
   }
 
@@ -104,6 +171,9 @@ export class Fiche {
   }
 
   private valeur(dd: HTMLElement, m: f.Mesure): void {
+    const cle = m ? m.join('|') : '';
+    if (dd.dataset.v === cle) return;
+    dd.dataset.v = cle;
     dd.classList.toggle('absent', !m);
     dd.textContent = m?.[0] ?? f.ABSENT;
     if (m?.[1]) dd.append(Object.assign(document.createElement('small'), { textContent: m[1] }));
@@ -114,8 +184,21 @@ export class Fiche {
     if (cle === this.infosDe) return;
     this.infosDe = cle;
     this.infos = null;
+    this.plusPres = Infinity;
+    this.devinee = null;
     this.q('.trajet').hidden = true;
     this.q('.photo').hidden = true;
+    this.q('.cliche').hidden = true;
+    void chargerPhoto(r.hex).then((p) => {
+      if (!p || this.infosDe !== cle) return;
+      const a = this.q<HTMLAnchorElement>('.cliche');
+      a.href = p.page;
+      const img = a.querySelector('img')!;
+      img.onload = () => (a.hidden = this.infosDe !== cle);
+      img.src = p.image;
+      img.alt = `Photo de cet avion par ${p.auteur}`;
+      a.querySelector('small')!.textContent = `© ${p.auteur} · planespotters.net`;
+    });
     void chargerInfos(r.hex, r.indicatif, r).then((i) => {
       if (this.infosDe !== cle) return;
       this.infos = i;
@@ -134,20 +217,32 @@ export class Fiche {
   }
 
   private dessinerTout(r: Releve): void {
-    const toutes = sections(r);
+    const toutes = sections(r, this.hauteurSol);
     toutes[0][1].splice(1, 0, ['Immatriculation', r.immatriculation], ['Propriétaire', this.infos?.proprietaire ?? r.details.proprietaire], ['Pays', this.infos?.pays ?? null], ['Compagnie', this.infos?.compagnie ?? null]);
     if (this.infos?.modele) toutes[0][1][0][1] = this.infos.modele;
-    this.q('.sections').replaceChildren(
-      ...toutes.flatMap(([titre, lignes]) => {
-        const h = Object.assign(document.createElement('h3'), { textContent: titre });
-        const dl = document.createElement('dl');
-        for (const [nom, v] of lignes) {
-          const dd = Object.assign(document.createElement('dd'), { textContent: v ?? f.ABSENT, className: v === null ? 'absent' : '' });
-          dl.append(Object.assign(document.createElement('dt'), { textContent: nom }), dd);
+    // Seulement ce que l'avion transmet ; le reste tient en une phrase à la fin.
+    const absents: string[] = [];
+    const blocs = toutes.flatMap(([titre, lignes]) => {
+      const dl = document.createElement('dl');
+      for (const [nom, v] of lignes) {
+        if (v === null) {
+          absents.push(nom.toLowerCase());
+          continue;
         }
-        return [h, dl];
-      }),
-    );
+        const bloc = document.createElement('div');
+        if (v.length > 16 || nom.length > 22) bloc.className = 'large';
+        bloc.append(Object.assign(document.createElement('dt'), { textContent: nom }), Object.assign(document.createElement('dd'), { textContent: v }));
+        dl.append(bloc);
+      }
+      return dl.childElementCount ? [Object.assign(document.createElement('h3'), { textContent: titre }), dl] : [];
+    });
+    if (absents.length) blocs.push(Object.assign(document.createElement('p'), { className: 'absents', textContent: `Non transmis par cet avion : ${absents.join(', ')}.` }));
+    this.q('.sections').replaceChildren(...blocs);
+  }
+
+  /** Le hublot demande un modèle 3D de cet avion. */
+  hublot(possible: boolean): void {
+    this.q('.hublot-bouton').hidden = !possible;
   }
 
   suivi(actif: boolean): void {
@@ -161,5 +256,12 @@ export class Fiche {
     this.dernier = null;
     this.infosDe = '';
     this.infos = null;
+    this.devinee = null;
   }
+}
+
+/** Un avion ralentit pendant ses 60 derniers kilomètres : environ 340 km/h en moyenne. */
+export function dureeVol(resteM: number, vitesse: number): number {
+  const fin = Math.min(resteM, 60_000);
+  return (resteM - fin) / vitesse + fin / Math.min(vitesse, Math.max(80, (vitesse + 70) / 2));
 }

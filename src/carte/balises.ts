@@ -1,10 +1,9 @@
 import { type Camera, Cartesian3, Color, NearFarScalar, type PointPrimitive, PointPrimitiveCollection, type Scene } from 'cesium';
 import { MOBILE } from '../appareil';
+import type { Piste, Pistes } from '../mouvement/pistes';
 import type { Batiments } from './batiments';
 import { altitudesAutour } from './relief';
 
-/** Extrémités (lat, lon, lat, lon), largeur et seuils décalés, en mètres. */
-type Piste = [number, number, number, number, number, number, number];
 type Feu = { x: number; y: number; couleur: keyof typeof COULEURS };
 const M = 111_195;
 const PORTEE = 25_000;
@@ -42,12 +41,10 @@ interface Allumee { points: PointPrimitiveCollection; papis: { feux: PointPrimit
 
 /** Feux de piste aux vraies positions (OurAirports) et feux bleus des voies de circulation (OpenStreetMap). */
 export class Balises {
-  private pistes: Piste[] = [];
   private allumees = new Map<Piste, Allumee | null>();
   private bleus: PointPrimitiveCollection;
   private version = -1;
   private prochain = 0;
-  private charge = false;
   /** Vrai la nuit ou par mauvaise visibilité. */
   actif = false;
   /** Les feux bleus ne se voient que la nuit. */
@@ -56,6 +53,7 @@ export class Balises {
   constructor(
     private scene: Scene,
     private batiments: Batiments,
+    private pistes: Pistes,
   ) {
     this.bleus = scene.primitives.add(new PointPrimitiveCollection());
   }
@@ -65,10 +63,6 @@ export class Balises {
     this.prochain = maintenant + 250;
     const cam = camera.positionCartographic;
     const actif = this.actif && cam.height < 15_000;
-    if (actif && !this.charge) {
-      this.charge = true;
-      fetch(`${import.meta.env.BASE_URL}pistes.json`).then((r) => r.json()).then((p: Piste[]) => (this.pistes = p), (e) => console.warn('Pistes illisibles', e));
-    }
     this.bleus.show = actif && this.nuit;
     for (const a of this.allumees.values()) if (a) a.points.show = actif;
     if (!actif) return;
@@ -81,7 +75,7 @@ export class Balises {
 
     const [la, lo] = [(cam.latitude * 180) / Math.PI, (cam.longitude * 180) / Math.PI];
     const c = Math.cos(cam.latitude);
-    const pres = this.pistes
+    const pres = this.pistes.brutes
       .map((p) => [p, Math.hypot((p[0] + p[2]) / 2 - la, ((p[1] + p[3]) / 2 - lo) * c) * M] as const)
       .filter(([, d]) => d < PORTEE)
       .sort((a, b) => a[1] - b[1])

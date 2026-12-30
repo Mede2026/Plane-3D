@@ -1,11 +1,18 @@
 import type { Flotte } from '../mouvement/flotte';
-import { type Lieu, type Passage, prevoir, situer } from '../mouvement/passages';
+import { ecart } from '../mouvement/angles';
+import { type Contexte, FIABLE_S, type Lieu, type Passage, prevoir, situer } from '../mouvement/passages';
 
 const CLE = 'plane3d.lieu';
 const POINTS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest'];
 const nb = new Intl.NumberFormat('fr-CA', { maximumFractionDigits: 1 });
 const jour = new Intl.DateTimeFormat('fr-CA', { weekday: 'long', day: 'numeric', month: 'long' });
 const heure = new Intl.DateTimeFormat('fr-CA', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
+/** « le sud-ouest », « l’est »… */
+export function cotes(deg: number): string {
+  const p = POINTS[Math.round(deg / 45) % 8];
+  return /^[eo]/.test(p) ? `l’${p}` : `le ${p}`;
+}
 
 export const heureExacte = (ms: number) => heure.format(ms).replace(/\s*(?:h|min)\s*/g, ':').replace(/\s*s$/, '');
 
@@ -15,6 +22,13 @@ export function rebours(ms: number): string {
   if (s <= 0) return s > -4 ? 'maintenant' : 'passé';
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
 }
+
+const CHEMINS: Record<Passage['maniere'], (piste: string | null) => string> = {
+  droit: () => 'Il vole droit vers toi.',
+  virage: () => 'Il tourne en ce moment : son virage est compté dans le calcul.',
+  arrivee: (piste) => `Il va probablement tourner pour se poser sur la piste ${piste}, comme les avions avant lui.`,
+  finale: (piste) => `Il est aligné pour se poser sur la piste ${piste}.`,
+};
 
 /** Panneau « Prochaine photo ». La position reste dans l'appareil : elle n'est envoyée nulle part. */
 export class PanneauPhoto {
@@ -70,6 +84,27 @@ export class PanneauPhoto {
     this.actions.placer(actif);
   }
 
+  /** Au démarrage : reprend la vraie position si elle est déjà permise, sans rien demander ni bouger la carte. */
+  async actualiser(): Promise<void> {
+    const permis = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+    if (permis?.state !== 'granted') return;
+    navigator.geolocation.getCurrentPosition(
+      (p) => this.retenir({ lat: p.coords.latitude, lon: p.coords.longitude }), () => {}, { enableHighAccuracy: true, timeout: 12_000, maximumAge: 300_000 },
+    );
+  }
+
+  /** Enregistre la position dans l'appareil. */
+  retenir(l: Lieu): void {
+    this.lieu = l;
+    try {
+      localStorage.setItem(CLE, JSON.stringify(l));
+    } catch {
+      /* Navigation privée : la position sera oubliée. */
+    }
+    this.calculer();
+    this.dessiner();
+  }
+
   private gps(): void {
     if (!navigator.geolocation) return this.note('Ton navigateur ne donne pas la position. Choisis-la sur la carte.');
     this.note('Recherche de ta position…');
@@ -81,17 +116,10 @@ export class PanneauPhoto {
   }
 
   fixer(l: Lieu): void {
-    this.lieu = l;
-    try {
-      localStorage.setItem(CLE, JSON.stringify(l));
-    } catch {
-      /* Navigation privée : la position sera oubliée. */
-    }
     this.activerPlacement(false);
     this.note('');
-    this.calculer();
+    this.retenir(l);
     this.actions.lieu(l);
-    this.dessiner();
   }
 
   /** Prédictions à partir des positions les plus récentes, sans le retard d'affichage. */
@@ -101,14 +129,25 @@ export class PanneauPhoto {
     const maintenant = this.flotte.horloge.reel();
     const alt = this.altitude(lieu);
     this.passages = [];
+    const declinaison = this.declinaison();
     for (const a of this.flotte.avions.values()) {
       const r = a.traj.dernier;
       if (!r || a.sortant || maintenant - r.instantMs > 20_000) continue;
       const { alt: altMer, virage } = a.traj.actuel;
-      const p = altMer === null ? null : prevoir(r, altMer, virage, lieu, alt, maintenant);
+      const p = altMer === null ? null : prevoir(r, { alt: altMer, virage, pistes: this.flotte.pistes, declinaison } satisfies Contexte, lieu, alt, maintenant);
       if (p) this.passages.push(p);
     }
     this.passages.sort((a, b) => a.quandMs - b.quandMs);
+  }
+
+  /** Écart entre le nord vrai et le nord magnétique, lu dans les avions qui transmettent les deux caps. */
+  private declinaison(): number | null {
+    const l: number[] = [];
+    for (const a of this.flotte.avions.values()) {
+      const r = a.traj.dernier;
+      if (r && r.capVrai !== null && r.details.capMagnetique !== null) l.push(ecart(r.details.capMagnetique, r.capVrai));
+    }
+    return l.length ? l.sort((a, b) => a - b)[l.length >> 1] : null;
   }
 
   de(hex: string): Passage | null {
@@ -141,6 +180,7 @@ export class PanneauPhoto {
         <button type="button" class="bouton plein voir">Voir où il est</button>
         <dl class="mesures"><div><dt>Regarde vers</dt><dd data-p="dir"></dd></div><div><dt>Hauteur</dt><dd data-p="haut"></dd></div>
           <div><dt>Distance</dt><dd data-p="dist"></dd></div><div><dt>Précision</dt><dd data-p="marge"></dd></div></dl>
+        <p class="note-chemin"></p>
         <ul class="suite"></ul>`;
       this.corps.querySelector<HTMLButtonElement>('.voir')!.onclick = () => this.actions.voir();
       this.corps.querySelector<HTMLElement>('.passage')!.title = 'Ouvrir la fiche de l’avion';
@@ -162,7 +202,9 @@ export class PanneauPhoto {
     q('[data-p=dir]').textContent = `${POINTS[Math.round(p.directionDeg / 45) % 8]} (${Math.round(p.directionDeg)}°)`;
     q('[data-p=haut]').textContent = p.hauteurDeg > 75 ? `${Math.round(p.hauteurDeg)}°, au-dessus` : `${Math.round(p.hauteurDeg)}°`;
     q('[data-p=dist]').textContent = `${nb.format(p.distanceM / 1000)} km`;
-    q('[data-p=marge]').textContent = p.margeS > 90 ? `trop tôt${p.enVirage ? ', il tourne' : ''}` : `± ${p.margeS} s${p.enVirage ? ', il tourne' : ''}`;
+    const loin = (p.quandMs - maintenant) / 1000 > FIABLE_S[p.maniere];
+    q('[data-p=marge]').textContent = loin ? 'trop tôt' : `± ${p.margeS} s`;
+    q('.note-chemin').textContent = CHEMINS[p.maniere](p.piste) + (loin ? ' L’heure deviendra précise en approchant.' : '');
     const liste = q('.suite');
     const cles = suite.slice(0, 4);
     while (liste.children.length < cles.length) {

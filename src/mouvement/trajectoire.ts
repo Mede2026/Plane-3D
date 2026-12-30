@@ -1,13 +1,22 @@
 // Le coeur de la fluidité : transforme des points reçus aux 2 secondes en mouvement continu.
 import type { Releve } from '../donnees/types';
+import { type Approche, altPiste, relatif, surAxe } from './pistes';
 import { RAD, borner, adoucir, ecart, melanger, melangerAngles, normaliser } from './angles';
 
 const G = 9.81;
 const M_PAR_DEG = 111_195;
 /** Durée de prolongation (ms) sans nouvelle donnée, puis l'avion disparaît. */
-const PROLONGE_VOL = 10_000;
-const PROLONGE_ROULAGE = 20_000;
-const PROLONGE_ARRET = 60_000;
+const PROLONGE_VOL = 12_000;
+/** Au sol, un avion éteint souvent son transpondeur : il reste à sa dernière place connue. */
+const PROLONGE_ROULAGE = 180_000;
+const PROLONGE_ARRET = 20 * 60_000;
+/** Vitesse en fin de freinage (m/s), freinage normal (m/s²), et temps d'attente après (s). */
+const V_ROULAGE = 8;
+const FREINAGE = 1.9;
+const ATTENTE_PISTE = 20;
+/** L'avion vise ce point après le seuil ; avec l'arrondi, il touche 190 m plus loin. */
+const VISE = 150;
+const ARRONDI = 10;
 /** Avant le premier point, on recule un peu pour afficher l'avion dès son arrivée. */
 const RECUL = 7_000;
 const TROU_MAX = 25_000;
@@ -26,10 +35,16 @@ interface Point {
   cap: number;
   vz: number;
   roulis: number | null;
+  /** Piste où il arrive ou freine : sert à continuer l'atterrissage si le signal se perd. */
+  piste: Approche | null;
   releve: Releve;
 }
 
 export interface Etat {
+  /** Altitude-pression à cet instant, en mètres. */
+  pression: number | null;
+  /** Montée à cet instant, en m/s. */
+  vz: number;
   lat: number;
   lon: number;
   /** Mètres au-dessus de la mer. Sans valeur utile quand `sol` = 1. */
@@ -42,6 +57,8 @@ export interface Etat {
   tangage: number;
   roulis: number;
   visible: boolean;
+  /** Plus de signal : la position est calculée. */
+  estime: boolean;
   releve: Releve;
 }
 
@@ -82,7 +99,7 @@ export class Trajectoire {
    * Ajoute un point. `alt` est l'altitude au-dessus de la mer, `tRendu` l'instant affiché.
    * « rupture » : le point n'est pas raccordable, il faut une nouvelle trajectoire.
    */
-  ajouter(r: Releve, alt: number | null, tRendu: number): Resultat {
+  ajouter(r: Releve, alt: number | null, tRendu: number, piste: Approche | null = null): Resultat {
     const p = this.points.at(-1);
     if (p && r.instantMs - p.t < 50) return 'ignore';
     const n: Point = {
@@ -96,6 +113,7 @@ export class Trajectoire {
       cap: r.capVrai ?? r.route ?? p?.cap ?? 0,
       vz: r.auSol ? 0 : (r.monteeMs ?? 0),
       roulis: r.auSol ? 0 : r.roulis,
+      piste,
       releve: r,
     };
     if (!p) {
@@ -226,7 +244,10 @@ export class Trajectoire {
       const coherent = Math.abs(((a.vz + b.vz) / 2) * s - dz) < 60;
       alt = coherent ? hermite(a.alt, a.vz * s, b.alt, b.vz * s, k) : melanger(a.alt, b.alt, k);
     }
+    const [pa, pb] = [a.releve.altPressionM, b.releve.altPressionM];
     return {
+      pression: pa === null || pb === null ? (pa ?? pb) : melanger(pa, pb, k),
+      vz: melanger(a.vz, b.vz, k),
       lat: a.lat + y / M_PAR_DEG,
       lon: a.lon + x / ml,
       alt,
@@ -237,28 +258,81 @@ export class Trajectoire {
       tangage: melanger(this.tangageDe(a), this.tangageDe(b), k),
       roulis: melanger(this.roulisDe(i), this.roulisDe(i + 1), k),
       visible: true,
+      estime: false,
       releve: k < 0.5 ? a.releve : b.releve,
     };
   }
 
-  /** Avant le premier point ou après le dernier : ligne droite selon la vitesse et le cap. */
+  /** Avant le premier point ou après le dernier : même vitesse, et le virage en cours qui s'arrête doucement. */
   private prolonger(p: Point, i: number, t: number): Etat {
     const ms = t - p.t;
+    if (p.piste && ms > 0) return this.poser(p, p.piste, ms / 1000);
     const limite = !p.sol ? PROLONGE_VOL : p.v < 2 ? PROLONGE_ARRET : PROLONGE_ROULAGE;
     // Au sol, un avion qui ne donne plus de nouvelles ralentit plutôt que de traverser le terminal.
     const s = p.sol && ms > 0 ? 3 * (1 - Math.exp(-ms / 3000)) : borner(ms, -RECUL, limite * 1.5) / 1000;
+    const tourne = p.sol || s <= 0 ? 0 : borner(this.virage(i), -3, 3) * 5 * (1 - Math.exp(-s / 5));
+    const cap = (p.route + tourne / 2) * RAD;
     return {
-      lat: p.lat + (vy(p) * s) / M_PAR_DEG,
-      lon: p.lon + (vx(p) * s) / mLon(p.lat),
-      alt: (p.alt ?? 0) + p.vz * borner(s, -RECUL / 1000, 5),
+      pression: p.releve.altPressionM,
+      vz: p.vz,
+      lat: p.lat + (p.v * Math.cos(cap) * s) / M_PAR_DEG,
+      lon: p.lon + (p.v * Math.sin(cap) * s) / mLon(p.lat),
+      alt: (p.alt ?? 0) + p.vz * borner(s, -RECUL / 1000, 8),
       sol: Number(p.sol),
-      route: normaliser(p.route),
-      cap: normaliser(p.cap),
-      vitesse: p.v,
+      route: normaliser(p.route + tourne),
+      cap: normaliser(p.cap + tourne),
+      vitesse: p.sol && ms > 0 ? p.v * Math.exp(-ms / 3000) : p.v,
       tangage: this.tangageDe(p),
-      roulis: this.roulisDe(i) * Math.exp(-Math.abs(ms) / 2000),
+      roulis: this.roulisDe(i) * Math.exp(-Math.abs(ms) / 4000),
       visible: ms > -RECUL && ms < limite,
+      estime: ms > 4000,
       releve: p.releve,
+    };
+  }
+
+  /** Signal perdu à l'atterrissage : descente vers la piste, arrondi, toucher, puis freinage dans l'axe. */
+  private poser(p: Point, piste: Approche, s: number): Etat {
+    const depart = relatif(piste, p.lat, p.lon);
+    const v = Math.max(p.v, V_ROULAGE);
+    const h0 = p.sol ? 0 : Math.max(0.5, (p.alt ?? 0) - altPiste(piste, depart.avant));
+    // La hauteur baisse en ligne droite, puis l'arrondi adoucit les 10 derniers mètres.
+    const vise = Math.max(VISE - depart.avant, h0 * 6);
+    const pente = h0 / vise;
+    const [debut, fin] = [h0 + ARRONDI, h0 > ARRONDI ? h0 + ARRONDI : 2 * Math.sqrt(ARRONDI * h0)];
+    const vol = p.sol ? 0 : (h0 > ARRONDI ? debut : fin) / pente;
+    const tVol = vol / v;
+    let avance: number;
+    let vitesse = v;
+    let haut = 0;
+    if (s < tVol) {
+      avance = v * s;
+      const droite = h0 - avance * pente;
+      if (h0 > ARRONDI) haut = droite > ARRONDI ? droite : ((droite + ARRONDI) ** 2) / (4 * ARRONDI);
+      else haut = h0 * (1 - s / tVol) ** 2;
+    } else {
+      const place = Math.max(200, piste.longueur - depart.avant - vol - 150);
+      const a = Math.max(FREINAGE, (v * v - V_ROULAGE ** 2) / (2 * place));
+      const dt = Math.min(s - tVol, (v - V_ROULAGE) / a);
+      avance = vol + v * dt - (a * dt * dt) / 2;
+      vitesse = v - a * dt;
+    }
+    const tFin = tVol + (v - V_ROULAGE) / FREINAGE;
+    // Il s'écarte de l'axe de moins en moins, puis s'arrête en bout de freinage en attendant des nouvelles.
+    const reste = Math.exp(-avance / 1_200);
+    const bout = Math.min(depart.avant + avance, Math.max(depart.avant, piste.longueur - 60));
+    const { lat, lon } = surAxe(piste, bout, depart.cote * reste);
+    const cap = normaliser(piste.cap + ecart(piste.cap, p.cap) * reste);
+    return {
+      pression: p.releve.altPressionM === null ? null : p.releve.altPressionM - h0 + haut,
+      vz: s < tVol ? -v * pente : 0,
+      lat, lon, cap, route: normaliser(piste.cap + ecart(piste.cap, p.route) * reste), vitesse,
+      alt: altPiste(piste, bout) + haut,
+      sol: p.sol ? 1 : adoucir((s - (tVol - 1.5)) / 1.5),
+      tangage: p.sol || s > tVol + 3 ? 0 : 3,
+      roulis: 0,
+      visible: s < tFin + ATTENTE_PISTE,
+      estime: s > 4,
+      releve: s < tVol ? p.releve : { ...p.releve, auSol: true, vitesseMs: vitesse, monteeMs: 0 },
     };
   }
 }

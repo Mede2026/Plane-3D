@@ -101,6 +101,9 @@ export class CoucheAvions {
   suivi: string | null = null;
   /** Avion déjà nommé par le panneau photo. */
   annonce: string | null = null;
+  auHublot = false;
+  /** Pendant l'approche de la caméra, on ne charge rien de lourd : l'image saccaderait. */
+  approche = false;
   /** 0 = jour, 1 = nuit. */
   nuit = 0;
 
@@ -167,7 +170,8 @@ export class CoucheAvions {
   private choisirPion(v: VisuelInterne): void {
     const { choix } = v;
     if (!choix) return;
-    const url = `${v.avion.hex === this.suivi ? 'detaille' : 'leger'}/${choix.fichier}`;
+    if (this.approche && v.pion) return;
+    const url = `${v.avion.hex === this.suivi && !this.approche ? 'detaille' : 'leger'}/${choix.fichier}`;
     if (v.pion?.url === url) return;
     const nouveau = v.attente?.url === url ? v.attente : this.prendreModele(url, CATALOGUE[choix.fichier]);
     if (v.attente && v.attente !== nouveau) this.rendrePion(v.attente);
@@ -240,16 +244,12 @@ export class CoucheAvions {
     this.icones.preparer(this.scene.camera);
     for (const v of this.visuels.values()) {
       if (v.neuf || !v.tour) continue;
-      this.dessiner(v, v.attendu);
+      this.dessiner(v, v.attendu, maintenant);
       v.attendu = 0;
     }
     this.trainees.choisi = this.trouver(this.choisi)?.avion.id ?? null;
-    this.trainees.avancer(maintenant, this.positionsTraces());
+    this.trainees.avancer(maintenant);
     this.dessinerAplomb();
-  }
-
-  private *positionsTraces(): Generator<[number, Cartesian3, number]> {
-    for (const v of this.visuels.values()) if (v.trace && v.avion.opacite > 0.3) yield [v.avion.id, v.position, v.altitude];
   }
 
   private rendreTout(v: VisuelInterne): void {
@@ -328,7 +328,7 @@ export class CoucheAvions {
     }
   }
 
-  private dessiner(v: VisuelInterne, dt: number): void {
+  private dessiner(v: VisuelInterne, dt: number, maintenant: number): void {
     const { avion, position } = v;
     const choisi = avion.hex === this.choisi;
     const but = v.pion && v.en3d ? 1 : 0;
@@ -355,7 +355,7 @@ export class CoucheAvions {
       v.etiquette.fillColor = (v.rare ? OR : Color.WHITE).withAlpha(op * (choisi ? 1 : 0.86));
     }
     if (!v.trace) this.trainees.retirer(avion.id);
-    else this.trainees.noter(avion.id, position, v.altitude, op);
+    else this.trainees.noter(avion.id, position, v.altitude, op, maintenant);
   }
 
   private poserModele({ modele, animateur }: Pion, v: VisuelInterne, opacite: number): void {
@@ -371,7 +371,7 @@ export class CoucheAvions {
   private dessinerAplomb(): void {
     const v = this.trouver(this.choisi);
     const e = v?.avion.etat;
-    this.aplomb.show = Boolean(v && e && e.sol === 0 && v.avion.opacite > 0.5);
+    this.aplomb.show = Boolean(!this.auHublot && v && e && e.sol === 0 && v.avion.opacite > 0.5);
     if (!this.aplomb.show || !v || !e) return;
     const sol = this.scene.globe.getHeight(Cartographic.fromDegrees(e.lon, e.lat)) ?? 0;
     this.aplomb.positions = [v.position, Cartesian3.fromDegrees(e.lon, e.lat, sol)];
