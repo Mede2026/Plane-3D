@@ -17,6 +17,7 @@ import { PhotosDevant } from './carte/photos-devant';
 import { Reperes } from './carte/reperes';
 import { Aeroports } from './carte/aeroports';
 import { Balises } from './carte/balises';
+import { CoucheDangers } from './carte/dangers';
 import { Batiments } from './carte/batiments';
 import { Gestes } from './carte/gestes';
 import { Hublot } from './carte/hublot';
@@ -26,12 +27,15 @@ import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
 import { resumerCourt, SuiviMeteo, resumer } from './donnees/meteo';
 import { Interrogation, type Statut } from './donnees/interrogation';
+import { COULEURS, SECOUE, SuiviDangers } from './donnees/dangers';
 import { distanceSphere } from './donnees/infos';
 import type { Endroit } from './donnees/lieux';
+import type { Rapport } from './donnees/dangers';
 import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Accueil } from './interface/accueil';
 import { PanneauAeroport } from './interface/aeroport';
 import { Echelle } from './interface/echelle';
+import { PanneauEndroit } from './interface/endroit';
 import { Fiche } from './interface/fiche';
 import { PanneauPhoto } from './interface/photo';
 import { mesurer } from './interface/mesure';
@@ -80,6 +84,8 @@ async function lancer(): Promise<void> {
   const ombres = new Ombres(scene, couche);
   const meteo = new SuiviMeteo();
   const aeroports = new Aeroports(scene, pistes);
+  const dangers = new SuiviDangers();
+  const coucheDangers = new CoucheDangers(scene);
   const echelle = new Echelle($('echelle'), (hex) => allerVers(hex));
 
   /** Position demandée avec le bouton « Aller à ma position ». */
@@ -135,15 +141,34 @@ async function lancer(): Promise<void> {
     if (hex) {
       montrerPhoto(false);
       montrerAeroport(null);
+      fermerEndroit();
       $('accueil').hidden = true;
     } else fiche.fermer();
     panneaux();
   };
   // Un seul panneau à la fois
-  const panneaux = () => document.body.classList.toggle('fiche-ouverte', couche.choisi !== null || !$('photo').hidden || !$('aeroport').hidden || !$('accueil').hidden);
+  const panneaux = () => document.body.classList.toggle('fiche-ouverte', couche.choisi !== null || !$('photo').hidden || !$('aeroport').hidden || !$('accueil').hidden || !$('endroit').hidden);
+  const fermerEndroit = () => {
+    endroit.fermer();
+    coucheDangers.marquer(null);
+    panneaux();
+  };
+  /** Météo et signalements d'un endroit de la carte, ou rapport d'un pilote. */
+  const montrerEndroit = (lat: number, lon: number, position: Cartesian3, rapport: Rapport | null = null) => {
+    choisir(null);
+    montrerPhoto(false);
+    montrerAeroport(null);
+    $('accueil').hidden = true;
+    const pres = aeroports.plusPres(lat, lon);
+    const nom = !pres ? 'Cet endroit' : pres.d < 6_000 ? pres.a.nom : pres.d < 60_000 ? `Près de ${pres.a.nom}` : `À ${Math.round(pres.d / 1000)} km de ${pres.a.nom}`;
+    endroit.ouvrir({ lat, lon, nom }, rapport);
+    coucheDangers.marquer(position);
+    panneaux();
+  };
   const montrerAeroport = (a: Endroit | null) => {
     if (a) {
       choisir(null);
+      fermerEndroit();
       montrerPhoto(false);
       $('accueil').hidden = true;
       aeroport.ouvrir(a);
@@ -155,6 +180,7 @@ async function lancer(): Promise<void> {
     if (ouvert) {
       choisir(null);
       montrerAeroport(null);
+      fermerEndroit();
       $('accueil').hidden = true;
       photo.calculer();
       photo.ouvrir();
@@ -170,6 +196,13 @@ async function lancer(): Promise<void> {
     voir: (a) => scene.camera.flyToBoundingSphere(new BoundingSphere(Cartesian3.fromDegrees(a.lon, a.lat, pistes.autour(a.lat, a.lon, 6_000)[0]?.alt ?? 0), 1), {
       duration: 2, offset: new HeadingPitchRange(CMath.toRadians(20), CMath.toRadians(-38), 5_500),
     }),
+  });
+  const endroit = new PanneauEndroit($('endroit'), dangers, (lat, lon) => {
+    const b = meteo.pres(lat, lon);
+    return b && resumer(b);
+  }, {
+    fermer: () => fermerEndroit(),
+    meteo: (p) => montrerEndroit(p.lat, p.lon, Cartesian3.fromDegrees(p.lon, p.lat, scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat)) ?? 0)),
   });
   const route = new Route(scene);
 
@@ -213,6 +246,7 @@ async function lancer(): Promise<void> {
     choisir(null);
     montrerPhoto(false);
     montrerAeroport(null);
+    fermerEndroit();
     allerA(carte, l.lat, l.lon);
   }, () => couche.rares().map((v) => ({ hex: v.avion.hex, nom: v.rare!.nom, indicatif: v.avion.etat?.releve.indicatif ?? '' })));
   const montrerAccueil = (ouvert: boolean) => {
@@ -220,6 +254,7 @@ async function lancer(): Promise<void> {
       choisir(null);
       montrerPhoto(false);
       montrerAeroport(null);
+      fermerEndroit();
       prochaineUi = 0;
     }
     $('accueil').hidden = !ouvert;
@@ -263,12 +298,21 @@ async function lancer(): Promise<void> {
     }
     if (hublot.actif) return;
     const hex = couche.viser(e.position.x, e.position.y, MOBILE ? 34 : 24);
+    const rapport = hex ? null : coucheDangers.viser(e.position.x, e.position.y);
+    if (rapport) return montrerEndroit(rapport.lat, rapport.lon, Cartesian3.fromDegrees(rapport.lon, rapport.lat, (rapport.pieds ?? rapport.haut ?? 0) * 0.3048 + 100), rapport);
     const a = hex ? null : aeroports.viser(e.position.x, e.position.y, MOBILE ? 28 : 18);
     if (a) montrerAeroport(a);
-    else {
+    else if (hex || poursuite.hex) {
+      // En suivi, toucher le sol sert à quitter l'avion.
       montrerAeroport(null);
       if (!$('accueil').hidden) montrerAccueil(false);
       choisir(hex);
+    } else {
+      const rayon = scene.camera.getPickRay(e.position);
+      const p = rayon && scene.globe.pick(rayon, scene);
+      if (!p) return fermerEndroit();
+      const c = Cartographic.fromCartesian(p);
+      montrerEndroit(CMath.toDegrees(c.latitude), CMath.toDegrees(c.longitude), p);
     }
   }, ScreenSpaceEventType.LEFT_CLICK);
   if (!MOBILE) {
@@ -278,7 +322,7 @@ async function lancer(): Promise<void> {
       attente = true;
       requestAnimationFrame(() => {
         attente = false;
-        scene.canvas.style.cursor = couche.viser(e.offsetX, e.offsetY, 24) || aeroports.viser(e.offsetX, e.offsetY, 18) ? 'pointer' : '';
+        scene.canvas.style.cursor = couche.viser(e.offsetX, e.offsetY, 24) || aeroports.viser(e.offsetX, e.offsetY, 18) || coucheDangers.viser(e.offsetX, e.offsetY) ? 'pointer' : '';
       });
     });
   }
@@ -287,6 +331,7 @@ async function lancer(): Promise<void> {
     if (echelle.ouverte) return echelle.basculer(false);
     if (hublot.actif) return quitterHublot();
     montrerAeroport(null);
+    fermerEndroit();
     choisir(null);
     montrerPhoto(false);
   });
@@ -303,6 +348,24 @@ async function lancer(): Promise<void> {
     eclairage.choix = eclairage.choix === null ? eclairage.nuit <= 0.5 : null;
     dire(eclairage.choix === null ? 'Éclairage automatique : il suit le vrai Soleil.' : eclairage.choix ? 'Vue de nuit. Touche encore pour revenir à l’éclairage réel.' : 'Vue de jour. Touche encore pour revenir à l’éclairage réel.');
   };
+  $('btn-dangers').onclick = () => {
+    coucheDangers.actif = !coucheDangers.actif;
+    $('btn-dangers').setAttribute('aria-pressed', String(coucheDangers.actif));
+    ecrireLegende();
+  };
+  // Ce que les couleurs veulent dire, et combien de signalements sont affichés.
+  const ecrireLegende = () => {
+    const el = $('legende');
+    el.hidden = !coucheDangers.actif;
+    if (el.hidden) return;
+    const zones = dangers.alertes.filter((a) => SECOUE.includes(a.genre)).length;
+    const pilotes = dangers.rapports.filter((r) => r.force).length;
+    const texte = dangers.etat === 'erreur' ? 'Signalements non disponibles, nouvel essai…' : dangers.etat === 'attente' ? 'Lecture des signalements…'
+      : `${zones} zone${zones > 1 ? 's' : ''} dans le monde · ${pilotes} rapport${pilotes > 1 ? 's' : ''} de pilotes ici`;
+    const p = el.querySelector('p')!;
+    if (p.textContent !== texte) p.textContent = texte;
+  };
+  $('legende').querySelector('ul')!.innerHTML = ([['legere', 'Légère'], ['moderee', 'Modérée'], ['forte', 'Forte'], ['orage', 'Orages']] as const).map(([c, t]) => `<li style="--teinte:${COULEURS[c]}">${t}</li>`).join('');
   // La position sert seulement à placer la caméra : elle reste dans l'appareil.
   $('btn-moi').onclick = () => maPosition(true);
   const maPosition = (bouger: boolean) => {
@@ -316,7 +379,7 @@ async function lancer(): Promise<void> {
         photo.retenir(moi);
         if (!bouger) return;
         $('accueil').hidden = true;
-        panneaux();
+        fermerEndroit();
         quitterHublot();
         poursuite.arreter();
         fiche.suivi(false);
@@ -471,6 +534,7 @@ async function lancer(): Promise<void> {
     route.avancer(couche.choisi ? v : null, fiche.arrivee, piste, t, hublot.actif);
     couche.auHublot = hublot.actif;
     aeroports.avancer(regarde(carte), t, hublot.actif || (poursuite.hex !== null && cam.height < 20_000) || cam.height < 1_500);
+    coucheDangers.avancer(dangers, hublot.actif || (poursuite.hex !== null && cam.height < 20_000));
     reperes.suivreAvion((attendu && couche.trouver(attendu.releve.hex)?.position) ?? null, attendu);
     effets.avancer(dt);
     decor.avancer(dt);
@@ -543,6 +607,10 @@ async function lancer(): Promise<void> {
       }
       const ap = aeroport.aeroport;
       if (ap) aeroport.dessiner(couche.visuels.values(), meteo.pres(ap.lat, ap.lon), flotte.horloge.reel());
+      const { point } = endroit;
+      dangers.avancer(point ? centreZone(point.lat, point.lon) : zone, coucheDangers.actif || point !== null);
+      endroit.dessiner();
+      ecrireLegende();
       echelle.dessiner(couche.visuels.values(), couche.choisi);
     }
   });
@@ -568,7 +636,7 @@ async function lancer(): Promise<void> {
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?v=${__VERSION_FICHIERS__}`).catch(() => {});
   }
-  if (import.meta.env.DEV) Object.assign(window, { plane: { fiche, route, pistes, aeroports, aeroport, gestes, hublot, echelle, batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { fiche, dangers, coucheDangers, montrerEndroit, route, pistes, aeroports, aeroport, gestes, hublot, echelle, batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, choisir, suivre } });
 }
 
 lancer().catch((e) => {

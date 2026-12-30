@@ -1,4 +1,5 @@
 // Logique du proxy, séparée de Supabase pour pouvoir la tester.
+import { URLS_ALERTES, lireAlertes, lireRapports, urlRapports } from './dangers.ts';
 
 /** Rayon de chaque demande, le maximum permis par adsb.fi. */
 export const RAYON_NM = 250;
@@ -36,6 +37,8 @@ interface Demande {
   secoursMs: number;
   /** Deuxième source, facultative : ses avions complètent la première. */
   complement?: string;
+  /** Plusieurs adresses lues ensemble : `alleger` reçoit la liste, avec `null` pour celles en panne. */
+  urls?: string[];
   /** La réponse est du texte, pas du JSON. */
   texte?: boolean;
   /** Vérifie et allège la réponse. `null` = illisible. */
@@ -73,7 +76,13 @@ function lireDemande(q: URLSearchParams): Demande | null {
   if (q.get('retards') === '1') {
     return { cle: 'retards', url: 'https://nasstatus.faa.gov/api/airport-status-information', texte: true, fraisMs: 300_000, secoursMs: 1_800_000, alleger: (c) => lireRetards(c as string) };
   }
+  if (q.get('alertes') === '1') {
+    return { cle: 'alertes', url: URLS_ALERTES[0], urls: URLS_ALERTES, fraisMs: 300_000, secoursMs: 1_800_000, alleger: (c) => lireAlertes(c as unknown[], Date.now() / 1000) };
+  }
   const zone = validerZone(q);
+  if (zone && q.get('rapports') === '1') {
+    return { cle: `rapports:${zone.lat},${zone.lon}`, url: urlRapports(zone.lat, zone.lon), fraisMs: 300_000, secoursMs: 1_800_000, alleger: lireRapports };
+  }
   if (zone && q.get('meteo') === '1') {
     return {
       cle: `meteo:${zone.lat},${zone.lon}`, url: urlMeteo(zone.lat, zone.lon), fraisMs: 240_000, secoursMs: 5_400_000,
@@ -194,6 +203,14 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
       continue;
     }
     try {
+      if (d.urls) {
+        const lus = await Promise.all(d.urls.map((u) => o.appeler(u).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+        const utile = d.alleger(lus);
+        if (!utile) throw new Error('Réponse inattendue');
+        const corps = JSON.stringify(utile);
+        await o.enregistrer(d.cle, corps);
+        return succes(corps);
+      }
       const [rep, plus] = await Promise.all([o.appeler(d.url), completer(d, o)]);
       if (rep.status === 429 && d.complement) {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);

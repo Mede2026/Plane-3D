@@ -1,5 +1,6 @@
 import { LIEUX, chercherLieux } from '../src/donnees/lieux';
 import { describe, expect, it, vi } from 'vitest';
+import { lireAlertes, lireRapports } from '../supabase/functions/avions/dangers';
 import { type Outils, centreZone, fusionner, oublierPannes, repondre } from '../supabase/functions/avions/logique';
 
 const SITE = 'https://exemple.github.io';
@@ -117,5 +118,37 @@ describe('proxy Supabase', () => {
     expect(chercherLieux('mont').map((l) => l.nom)).toEqual(['Montréal', 'Monterrey', 'Montego Bay'].filter((n) => n.startsWith('Mont')));
     expect(chercherLieux('saint domingue')[0].code).toBe('SDQ');
     expect(chercherLieux('mexique')).toHaveLength(7);
+  });
+});
+
+describe('alertes et rapports de pilotes', () => {
+  const T = 1_800_000_000;
+  const carre = [{ lat: 40, lon: -75 }, { lat: 50, lon: -75 }, { lat: 50, lon: -65 }, { lat: 40, lon: -65 }];
+  it('réunit les trois listes, sans les alertes finies ni les perspectives', () => {
+    const l = lireAlertes([
+      [{ airSigmetType: 'SIGMET', hazard: 'CONVECTIVE', altitudeHi1: 29000, altitudeLow1: null, movementDir: 210, movementSpd: 40, validTimeFrom: T - 60, validTimeTo: T + 60, rawAirSigmet: 'x', coords: carre },
+        { airSigmetType: 'OUTLOOK', hazard: 'CONVECTIVE', validTimeFrom: T - 60, validTimeTo: T + 60, coords: carre }],
+      [{ firName: 'CZUL MONTREAL', hazard: 'TURB', base: 27000, top: 36000, dir: '-', spd: '0', validTimeFrom: T - 60, validTimeTo: T + 60, rawSigmet: 'y', coords: [carre, carre] },
+        { firName: 'CZUL MONTREAL', hazard: 'TURB', validTimeFrom: T - 90, validTimeTo: T - 60, coords: carre }],
+      [0, 3].map((h) => ({ hazard: 'TURB-HI', geom: 'AREA', severity: 'MOD', base: '160', top: '330', validTime: new Date((T + h * 3600 - 600) * 1000).toISOString(), coords: carre })),
+    ], T)!;
+    expect(l.map((a) => [a.genre, a.force, a.bas, a.haut, a.vers, a.contours.length])).toEqual([
+      ['orage', 'forte', null, 29000, '30', 1], ['turbulence', 'forte', 27000, 36000, null, 2], ['turbulence', 'moderee', 16000, 33000, null, 1],
+    ]);
+    expect(l[1].origine).toBe('MONTREAL');
+    expect(lireAlertes([null, null, null], T)).toBeNull();
+  });
+  it('garde les rapports qui parlent de turbulence, avec la force la plus grande', () => {
+    const l = lireRapports([
+      { lat: 45, lon: -73, obsTime: T, fltLvl: 370, acType: 'B738', tbInt1: 'LGT-MOD', tbType1: 'CHOP', rawOb: 'a' },
+      { lat: 45, lon: -73, obsTime: T, fltLvl: 0, tbInt1: 'LGT', tbInt2: 'SEV', tbBas2: 160, tbTop2: 260, rawOb: 'b' },
+      { lat: 45, lon: -73, obsTime: T, tbInt1: 'NEG', rawOb: 'c' }, { lat: 45, lon: -73, obsTime: T, tbInt1: '', rawOb: 'd' },
+    ])!;
+    expect(l.map((r) => [r.force, r.pieds, r.bas, r.haut])).toEqual([['moderee', 37000, null, null], ['forte', null, 16000, 26000], [null, null, null, null]]);
+  });
+  it('passe par le relais, et une panne donne une erreur claire', async () => {
+    expect((await banc(() => new Response('non', { status: 500 })).demander('alertes=1')).status).toBe(502);
+    expect(await (await banc(() => new Response('[]')).demander('alertes=1')).json()).toEqual([]);
+    expect(await (await banc(() => new Response('[]')).demander('rapports=1&lat=46&lon=-74')).json()).toEqual([]);
   });
 });

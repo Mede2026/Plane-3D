@@ -243,9 +243,35 @@ body:has(#accueil:not([hidden])) .haut { width: 340px; }
 .aeroport .suite div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 4px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .aeroport .vide { font-size: 12px; color: var(--doux); }
 .aeroport .temps { margin-top: 9px; font-size: 12px; }
+
+/* Météo d'un endroit et signalements */
+.endroit .maintenant { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.maintenant span { font-size: 34px; line-height: 1; }
+.maintenant b { font: 700 38px/1 var(--titre); letter-spacing: -0.05em; }
+.maintenant p { font: 600 13.5px/1.3 var(--titre); letter-spacing: -0.02em; }
+.maintenant small { display: block; font: 400 12px var(--texte-police); letter-spacing: 0; color: var(--doux); }
+.heures { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 12px 0 10px; padding: 9px 2px 7px; list-style: none; border-radius: 11px; background: rgb(255 255 255 / 0.06); text-align: center; font-size: 11px; color: var(--doux); }
+.heures i { display: block; margin: 3px 0; font-style: normal; font-size: 16px; }
+.heures b { display: block; font: 650 13px var(--titre); color: var(--texte); }
+.heures small { font-size: 10px; color: var(--ciel); }
+.endroit .source, .endroit .attend { margin-top: 8px; font-size: 12px; color: var(--doux); }
+.endroit .source { font-size: 10.5px; }
+.endroit h3 { margin: 15px 0 0; font: 650 13px var(--titre); letter-spacing: -0.02em; }
+.signalements article { margin-top: 8px; padding: 9px 11px 10px; border-radius: 10px; background: rgb(255 255 255 / 0.06); font-size: 12px; line-height: 1.45; }
+.signalements h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 3px; font: 650 14px/1.3 var(--titre); letter-spacing: -0.02em; }
+.signalements h4::before, .legende li::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--teinte); }
+.signalements .dit { margin-top: 5px; color: var(--doux); }
+.signalements summary { min-height: 28px; margin-top: 4px; padding-top: 6px; font-size: 11px; color: var(--ciel); cursor: pointer; }
+.signalements pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 10.5px/1.45 var(--chiffres); color: var(--doux); }
+.legende { position: fixed; z-index: 1; right: calc(var(--marge) + env(safe-area-inset-right)); top: calc(var(--marge) + env(safe-area-inset-top)); padding: 10px 13px; pointer-events: none; }
+.legende[hidden], .au-hublot .legende { display: none; }
+.legende h2 { font: 650 13px var(--titre); letter-spacing: -0.02em; }
+.legende ul { display: flex; gap: 11px; margin-top: 5px; list-style: none; font-size: 11.5px; }
+.legende li { display: flex; align-items: center; gap: 5px; }
+.legende p { margin-top: 5px; font-size: 11px; color: var(--doux); }
 .note-chemin { margin-top: 9px; font-size: 12px; color: var(--doux); }
 
-.outils { position: fixed; z-index: 1; display: flex; gap: 7px; right: calc(var(--marge) + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); }
+.outils { position: fixed; z-index: 1; display: flex; gap: 7px; right: calc(var(--marge) + env(safe-area-inset-right)); bottom: calc(var(--bas, 34px) + 8px); }
 .rond { flex: none; width: 40px; padding: 0; }
 .outils [aria-pressed='true'] { background: var(--or); color: #2a1c00; font-weight: 700; }
 
@@ -277,12 +303,16 @@ body:has(#accueil:not([hidden])) .haut { width: 340px; }
 .mobile .vignette { background: linear-gradient(rgb(4 11 18 / 0.45), transparent 16%, transparent 84%, rgb(4 11 18 / 0.55)); }
 .mobile .statut i { animation: none !important; }
 #btn-photo { white-space: nowrap; }
+#btn-photo .bref { display: none; }
 
 @media (max-width: 700px) {
   :root { --marge: 10px; }
   .haut { width: calc(100vw - 20px); }
   .fiche-ouverte .haut { width: min(290px, calc(100vw - 74px)); }
   .fiche-ouverte #meteo, .fiche-ouverte .rares { display: none; }
+  .legende { top: calc(var(--marge) + var(--haut, 70px) + 8px + env(safe-area-inset-top)); left: calc(var(--marge) + env(safe-area-inset-left)); right: auto; padding: 8px 11px; }
+  .legende h2, .fiche-ouverte .legende { display: none; }
+  .legende ul { margin-top: 0; }
   .bandeau-demo { top: calc(var(--marge) + var(--haut, 70px) + 10px + env(safe-area-inset-top)); left: calc(var(--marge) + env(safe-area-inset-left)); transform: none; padding: 6px 11px; font-size: 12px; }
   .fiche {
     top: auto; left: var(--marge); right: var(--marge); width: auto; border-radius: 18px;
@@ -297,6 +327,8 @@ body:has(#accueil:not([hidden])) .haut { width: 340px; }
   .echelle:not(.ouverte) { width: 58px; height: 34dvh; right: calc(8px + env(safe-area-inset-right)); top: 42%; }
   .outils { gap: 5px; left: var(--marge); right: var(--marge); bottom: calc(32px + env(safe-area-inset-bottom)); justify-content: flex-end; }
   #btn-photo { margin-right: auto; }
+  #btn-photo .long { display: none; }
+  #btn-photo .bref { display: inline; }
   .outils #btn-photo, .outils #btn-demo { flex: none; padding: 0 8px; }
   .outils .rond { flex: 0 1 40px; min-width: 32px; }
   .fiche-ouverte .outils .rond { flex: none; }

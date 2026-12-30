@@ -44,6 +44,8 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | Les photos du sol, le relief | `src/carte/photos-quebec.ts`, `src/carte/photos-usa.ts`, `src/carte/photos-europe.ts`, `src/carte/relief.ts` |
 | La prédiction « Prochaine photo » | `src/mouvement/passages.ts` |
 | Les pistes, la finale, l'atterrissage | `src/mouvement/pistes.ts`, `src/mouvement/trajectoire.ts` |
+| Les turbulences et les signalements | `src/carte/dangers.ts`, `src/donnees/dangers.ts`, `supabase/functions/avions/dangers.ts` |
+| La météo d'un endroit touché | `src/donnees/ciel.ts`, `src/interface/endroit.ts` |
 | Le zoom et les gestes | `src/carte/gestes.ts` |
 | La vue du hublot | `src/carte/hublot.ts` |
 | L'accueil, le tableau d'un aéroport | `src/interface/accueil.ts`, `src/interface/aeroport.ts` |
@@ -109,6 +111,8 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - Quand le signal disparaît juste avant l'atterrissage, la fin (descente, toucher, freinage) est estimée et la fiche l'écrit.
 - Les heures de décollage et d'atterrissage sont observées : le site connaît seulement celles vues pendant que la page est ouverte. Aucune source gratuite ne donne l'horaire officiel. L'heure d'arrivée prévue est un calcul.
 - Un avion au sol se voit seulement si une antenne bénévole est tout près de l'aéroport. Montréal en a très peu.
+- Les turbulences montrées sont **signalées** : alertes SIGMET (monde), G-AIRMET (États-Unis) et rapports de pilotes des 3 dernières heures (surtout Amérique du Nord). Un endroit sans couleur n'est pas forcément calme.
+- La météo au toucher demande la prévision à Open-Meteo directement depuis l'appareil. Limite gratuite : 10 000 demandes par jour et par adresse Internet. Avec un VPN, l'adresse est partagée et la limite peut être atteinte : le site montre alors la mesure de l'aéroport le plus proche.
 - Les retards d'aéroports viennent de la FAA : États-Unis seulement.
 - Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
 - Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
@@ -134,6 +138,8 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
 - **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS ; France : © IGN (Licence Ouverte 2.0) ; Pays-Bas : Beeldmateriaal.nl, PDOK (CC BY 4.0) ; Suisse : © swisstopo ; Espagne : PNOA (CC BY 4.0 scne.es).
 - **Photos d'avions :** [planespotters.net](https://www.planespotters.net), © photographe nommé sur chaque image.
+- **Turbulences :** SIGMET, G-AIRMET et PIREP de [aviationweather.gov](https://aviationweather.gov) (NOAA).
+- **Météo d'un endroit :** [Weather data by Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0, usage non commercial).
 - **Retards :** [FAA](https://nasstatus.faa.gov).
 - **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).
 - **Météo :** bulletins METAR publiés par [aviationweather.gov](https://aviationweather.gov) et [weather.gov](https://www.weather.gov) (NOAA).

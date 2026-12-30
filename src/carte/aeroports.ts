@@ -66,6 +66,16 @@ export class Aeroports {
     return mieux;
   }
 
+  /** L'aéroport le plus proche, même loin : sert à nommer un endroit. */
+  plusPres(lat: number, lon: number): { a: Endroit; d: number } | null {
+    let mieux: { a: Endroit; d: number } | null = null;
+    for (const a of this.tous) {
+      const d = distanceSphere(a.lat, a.lon, lat, lon);
+      if (!mieux || d < mieux.d) mieux = { a, d };
+    }
+    return mieux;
+  }
+
   /** L'aéroport le plus utile autour d'un lieu : un grand à moins de 70 km, sinon le plus proche. */
   voisin(l: { lat: number; lon: number }): Endroit | null {
     const pres = this.tous
