@@ -14,7 +14,7 @@ export interface Parcours {
 }
 
 const LOT = 6;
-const ESSAIS = 3;
+const ESSAIS = 5;
 type Suite = (d: Depart | null) => void;
 const file = new Map<string, { suites: Suite[]; essais: number }>();
 let minuterie: ReturnType<typeof setTimeout> | undefined;
@@ -68,7 +68,7 @@ async function envoyer(): Promise<void> {
     }
   }
   enCours = false;
-  planifier(manque ? 8000 : 150);
+  planifier(manque ? 15_000 : 150);
 }
 
 /** Aéroport à cet endroit. Vu en l'air, il doit être le seul grand aéroport possible. */
@@ -81,33 +81,43 @@ export function nommer(l: Lieu | null, aeroports: Endroit[]): Aeroport | null {
   const grands = tri.filter((x) => x.a.grand);
   if (!tri.length) return null;
   const choix = tri[0].d < 6_000 ? tri[0]
-    : !l.sol && grands[0] && grands[0].d < 30_000 && (!grands[1] || grands[1].d > 2 * grands[0].d) && grands[0].d < 3 * tri[0].d ? grands[0] : null;
+    : !l.sol && grands[0] && grands[0].d < 15_000 && (!grands[1] || grands[1].d > 2 * grands[0].d) && grands[0].d < 3 * tri[0].d ? grands[0] : null;
   return choix && { code: choix.a.code, ville: choix.a.nom, lat: choix.a.lat, lon: choix.a.lon };
 }
 
 const pareil = (x: { lat: number; lon: number }, y: { lat: number; lon: number }) => distanceSphere(x.lat, x.lon, y.lat, y.lon) < 15_000;
 
+/** Trajet observé la dernière semaine par FlyItalyADSB, donné avec chaque avion. */
+function observe(texte: string | null | undefined, aeroports: Endroit[]): Trajet[] {
+  const [de, a] = (texte ?? '').split('-').map((c) => aeroports.find((x) => x.code === c));
+  const lire = (x: Endroit): Aeroport => ({ code: x.code, ville: x.nom, lat: x.lat, lon: x.lon });
+  return de && a ? [{ de: lire(de), a: lire(a), source: 'FlyItalyADSB' }] : [];
+}
+
 /** Réunit les bases de trajets, le départ observé et le dernier vol du même numéro. */
-export function combiner(bases: Trajet[], depart: Depart | null, ici: Ici, aeroports: Endroit[]): Parcours | null {
+export function combiner(bases: Trajet[], depart: Depart | null, ici: Ici & { trajet?: string | null }, aeroports: Endroit[]): Parcours | null {
   const vu = nommer(depart?.de ?? null, aeroports);
   const pose = nommer(depart?.a ?? null, aeroports);
   if (depart?.a) return vu || pose ? { de: vu, a: pose, vu: vu !== null } : null;
   const avantA = nommer(depart?.avant?.a ?? null, aeroports);
   const avantDe = nommer(depart?.avant?.de ?? null, aeroports);
   const vols: Trajet[] = [];
+  // Du plus sûr au moins sûr : ce qui a été observé passe avant les bases remplies à la main.
+  const listes = [observe(ici.trajet, aeroports), bases];
+  const premier = (f: (l: Trajet[]) => Trajet[]) => listes.reduce<Trajet | null>((t, l) => t ?? choisirTrajet(f(l), ici), null);
   if (vu) {
-    const essayer = (l: Trajet[]) => choisirTrajet(l, ici);
     // Le même numéro de vol, vu la dernière fois : plus sûr qu'une base jamais corrigée.
     if (avantA && (!avantDe || pareil(avantDe, vu)) && !pareil(avantA, vu)) vols.push({ de: vu, a: avantA, source: 'vu' });
-    const t = essayer(vols) ?? essayer(bases.filter((x) => pareil(x.de, vu)).map((x) => ({ ...x, de: vu })))
+    const t = choisirTrajet(vols, ici) ?? premier((l) => l.filter((x) => pareil(x.de, vu)).map((x) => ({ ...x, de: vu })))
       // Beaucoup de vols font l'aller et le retour : la base a souvent l'autre sens.
-      ?? essayer(bases.filter((x) => pareil(x.a, vu)).map((x) => ({ ...x, de: vu, a: x.de })));
+      ?? premier((l) => l.filter((x) => pareil(x.a, vu)).map((x) => ({ ...x, de: vu, a: x.de })));
     return { de: vu, a: t?.a ?? null, vu: true };
   }
-  // Décollé d'un petit aérodrome sans vols réguliers : les bases parlent d'un autre vol.
-  if (depart?.de?.sol) return null;
+  // Décollé d'ailleurs que le dit une base : elle parle d'un autre vol.
+  const parti = depart?.de;
+  const proche = (l: Trajet[]) => (parti ? l.filter((x) => distanceSphere(x.de.lat, x.de.lon, parti.lat, parti.lon) < 40_000) : l);
   if (avantDe && avantA) vols.push({ de: avantDe, a: avantA, source: 'vu' });
-  const t = choisirTrajet(vols, ici) ?? choisirTrajet(bases, ici);
+  const t = choisirTrajet(proche(vols), ici) ?? premier(proche);
   return t && { de: t.de, a: t.a, vu: false };
 }
 
@@ -123,7 +133,7 @@ export class Trajets {
   }
 
   /** `douteux` : l'avion fait autre chose que ce que disent les bases. */
-  demander(r: Ici & { hex: string; indicatif: string | null }, douteux?: (p: Parcours) => boolean): Parcours | null {
+  demander(r: Ici & { trajet?: string | null; hex: string; indicatif: string | null }, douteux?: (p: Parcours) => boolean): Parcours | null {
     const cle = `${r.hex}.${r.indicatif ?? ''}`;
     let x = this.connus.get(cle);
     if (!x) {
@@ -132,9 +142,9 @@ export class Trajets {
       this.file.push(cle);
       this.lancer();
     }
-    if (!x.bases) return null;
-    const p = combiner(x.bases, x.depart ?? null, r, this.aeroports);
-    if (x.depart === undefined && (!p || douteux?.(p))) {
+    if (!x.bases && !r.trajet) return null;
+    const p = combiner(x.bases ?? [], x.depart ?? null, r, this.aeroports);
+    if (x.bases && x.depart === undefined && (!p || douteux?.(p))) {
       const y = x;
       y.depart = null;
       void demanderDepart(r.hex, r.indicatif).then((d) => (y.depart = d));

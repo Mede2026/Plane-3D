@@ -22,6 +22,8 @@ export interface Releve {
   monteeMs: number | null;
   /** Négatif = penché à gauche. */
   roulis: number | null;
+  /** Trajet habituel de ce numéro de vol, vu par FlyItalyADSB (« YUL-YYZ »). */
+  trajet?: string | null;
   /** Démo seulement : avion à la porte, portes ouvertes. */
   escale?: boolean;
   /** Tout le reste de ce que l'avion transmet, pour la fiche détaillée. */

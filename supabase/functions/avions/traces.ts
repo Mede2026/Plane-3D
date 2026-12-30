@@ -70,6 +70,16 @@ export function lireTrace(c: unknown): Troncon[] | null {
   return vols;
 }
 
+interface Trace { timestamp: number; trace: unknown[][] }
+const estTrace = (c: unknown): c is Trace => typeof (c as Trace | null)?.timestamp === 'number' && Array.isArray((c as Trace).trace);
+
+/** Met deux jours bout à bout : un vol de nuit commence dans la trace de la veille. */
+export function joindre(veille: unknown, jour: unknown): unknown {
+  if (!estTrace(veille) || !estTrace(jour)) return jour;
+  const ecart = jour.timestamp - veille.timestamp;
+  return { timestamp: veille.timestamp, trace: [...veille.trace, ...jour.trace.map((p) => [Number(p[0]) + ecart, ...p.slice(1)])] };
+}
+
 /** Trajet du vol en cours, ou du dernier vol si l'avion est au sol. */
 export function resumer(vols: Troncon[], vol: string | null): Depart {
   const d = vols.at(-1);

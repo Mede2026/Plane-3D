@@ -124,7 +124,7 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - La météo au toucher demande la prévision à Open-Meteo directement depuis l'appareil. Limite gratuite : 10 000 demandes par jour et par adresse Internet. Avec un VPN, l'adresse est partagée et la limite peut être atteinte : le site montre alors la mesure de l'aéroport le plus proche.
 - Les retards d'aéroports viennent de la FAA : États-Unis seulement.
 - Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
-- Le vrai départ d'un avion est lu dans sa trace des dernières 24 heures (adsb.lol, 500 demandes par jour). La destination vient des bases, ou du dernier vol du même numéro vu par le site ; elle manque parfois.
+- Le vrai départ d'un avion est lu dans sa trace des dernières 24 heures (FlyItalyADSB, puis adsb.lol si le décollage n'y est pas). La destination vient des bases, ou du dernier vol du même numéro vu par le site ; elle manque parfois.
 - Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
 - La nuit suit le vrai Soleil, mais le sol s'assombrit seulement quand on s'approche ou qu'on suit un avion. Un seul avion à la fois éclaire le sol.
@@ -144,7 +144,7 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 
 ## Crédits et conditions
 
-- **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement. Complété par [adsb.lol](https://adsb.lol), licence ODbL 1.0.
+- **Avions :** [adsb.fi](https://adsb.fi), usage personnel et non commercial seulement. Complété par [FlyItalyADSB](https://flyitalyadsb.com) (CC BY-SA 4.0 ; clé gratuite dans le secret Supabase `FLYITALYADSB_API_KEY`, 30 demandes par minute et 300 000 par mois), ou par [adsb.lol](https://adsb.lol) (ODbL 1.0) quand elle ne répond pas.
 - **Images :** EOxCloudless <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), CC BY-NC-SA 4.0.
 - **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS ; France : © IGN (Licence Ouverte 2.0) ; Pays-Bas : Beeldmateriaal.nl, PDOK (CC BY 4.0) ; Suisse : © swisstopo ; Espagne : PNOA (CC BY 4.0 scne.es).
 - **Photos d'avions :** [planespotters.net](https://www.planespotters.net), © photographe nommé sur chaque image.

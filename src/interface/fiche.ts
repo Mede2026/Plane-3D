@@ -227,9 +227,9 @@ export class Fiche {
       if (this.infosDe !== cle || !this.infos) return;
       this.parcours = combiner(this.infos.trajets, depart, this.dernier ?? r, aeroports);
       const de = depart?.de;
-      if (de?.sol && !nommer(de, aeroports)) {
+      if (de && !nommer(de, aeroports)) {
         const pres = aeroports.map((a) => ({ a, d: distanceSphere(a.lat, a.lon, de.lat, de.lon) })).sort((x, y) => x.d - y.d)[0];
-        this.petit = pres && pres.d < 80_000 ? `d’un petit aérodrome, à ${Math.round(pres.d / 1000)} km de ${pres.a.nom}` : 'd’un petit aérodrome';
+        this.petit = pres && pres.d < 80_000 ? `d’un petit aérodrome, à environ ${Math.round(pres.d / 1000)} km de ${pres.a.nom}` : 'd’un petit aérodrome';
       }
       this.dessinerTrajet();
     };

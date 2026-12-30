@@ -53,6 +53,8 @@ describe('réunion des sources', () => {
   it('nomme un aéroport seulement sans hésitation', () => {
     expect(nommer({ lat: 45.46, lon: -73.76, sol: true }, LIEUX)?.code).toBe('YUL');
     expect(nommer({ lat: 25.377, lon: 51.55, sol: false }, LIEUX)?.code).toBe('DOH');
+    // Carp, à 29 km d'Ottawa, n'est pas Ottawa.
+    expect(nommer({ lat: 45.3179, lon: -76.0371, sol: false }, [lieu('Ottawa', 'YOW', 45.32, -75.67)])).toBeNull();
     expect(nommer({ lat: 40.71, lon: -73.95, sol: false }, LIEUX)).toBeNull();
     expect(nommer({ lat: 45.9, lon: -74.2, sol: true }, LIEUX)).toBeNull();
   });
@@ -113,5 +115,58 @@ describe('départs par le relais', () => {
     for (let i = 0; i < 3; i++) expect(await (await demander('departs=c01234.WJA558')).json()).toEqual({});
     expect(appels).toHaveLength(1);
     muet.mockRestore();
+  });
+});
+
+describe('FlyItalyADSB', () => {
+  beforeEach(oublierPannes);
+  const banc = (rep: (u: string) => Response) => {
+    const appels: string[] = [];
+    const o = {
+      origines: ['https://s'], flyitaly: true, reserver: async () => ({ corps: null, age_ms: null, reserve: true }), enregistrer: async () => {}, bloquer: async () => {}, dormir: async () => {},
+      lire: async () => [], retenir: async () => {}, appeler: async (u: string) => (appels.push(u), rep(u)),
+    } satisfies Outils;
+    return { appels, demander: async (q: string) => repondre(new Request(`https://x/avions?${q}`, { headers: { Origin: 'https://s' } }), o) };
+  };
+  const vol = { hex: 'c01234', lat: 46, lon: -74, seen_pos: 5 };
+  const fi = () => Response.json({ now: Date.now(), ac: [{ ...vol, seen_pos: 0.1 }] });
+  const italie = () => Response.json({ now: Date.now() / 1000, ac: [{ ...vol, route: { from_iata: 'YYC', to_iata: 'YUL' } }, { ...vol, hex: 'c09999', alt_baro: 'ground' }] });
+
+  it('ajoute les avions manquants et le trajet, sans rappeler à chaque fois', async () => {
+    const { appels, demander } = banc((u) => (u.includes('flyitaly') ? italie() : fi()));
+    for (let i = 0; i < 3; i++) {
+      const { ac } = await (await demander('lat=46&lon=-74')).json();
+      expect(ac).toHaveLength(2);
+      expect(ac[0]).toMatchObject({ seen_pos: 0.1, trajet: 'YYC-YUL' });
+    }
+    expect(appels.filter((u) => u.includes('flyitaly'))).toEqual(['https://api.flyitalyadsb.com/v2/lat/46/lon/-74/dist/463?with=route']);
+    expect(appels.some((u) => u.includes('adsb.lol'))).toBe(false);
+  });
+  it('garde la carte vivante quand adsb.fi est en panne', async () => {
+    const { demander } = banc((u) => (u.includes('flyitaly') ? italie() : new Response('', { status: 500 })));
+    const rep = await demander('lat=46&lon=-74');
+    expect(rep.status).toBe(200);
+    expect((await rep.json()).ac).toHaveLength(2);
+  });
+  it('se met en pause à la limite, et adsb.lol prend la relève', async () => {
+    const muet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { appels, demander } = banc((u) => (u.includes('flyitaly') ? new Response('', { status: 429, headers: { 'retry-after': '40' } }) : fi()));
+    for (let i = 0; i < 3; i++) await demander('lat=46&lon=-74');
+    expect(appels.filter((u) => u.includes('flyitaly'))).toHaveLength(1);
+    expect(appels.filter((u) => u.includes('adsb.lol'))).toHaveLength(3);
+    muet.mockRestore();
+  });
+  it('lit la veille quand l’avion volait déjà à minuit', async () => {
+    const auj = new Date().toISOString().slice(0, 10);
+    const { appels, demander } = banc((u) => Response.json(u.endsWith(auj)
+      ? { timestamp: 86_400, trace: [pt(0, 47, -90, 35_000), pt(60, 46, -80, 35_000)] }
+      : { timestamp: 0, trace: [pt(1380, 51.1377, -113.9904, 'ground', 0, 'WJA558'), pt(1385, 51.1, -113, 9000, 2000), pt(1439, 47.1, -90.1, 35_000)] }));
+    const d = await (await demander('departs=c01234.WJA558')).json();
+    expect(d['c01234.WJA558'].de).toMatchObject({ lat: 51.1377, sol: true });
+    expect(appels).toHaveLength(2);
+  });
+  it('le trajet observé passe avant les bases, s’il est plausible', () => {
+    expect(combiner([base('YUL', 'YYC')], null, { ...route, trajet: 'YYC-YUL' }, LIEUX)).toMatchObject({ de: { code: 'YYC' }, a: { code: 'YUL' } });
+    expect(combiner([base('YYC', 'YUL')], null, { ...route, trajet: 'JFK-DOH' }, LIEUX)).toMatchObject({ a: { code: 'YUL' } });
   });
 });

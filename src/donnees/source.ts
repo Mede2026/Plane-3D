@@ -18,6 +18,7 @@ export class ErreurSource extends Error {
 
 /** Champs utilisés, tels que vus dans de vraies réponses. Presque tous peuvent manquer. */
 interface AvionBrut {
+  trajet?: string;
   hex?: string;
   flight?: string;
   r?: string;
@@ -105,6 +106,7 @@ export function lireReponse(brut: ReponseBrute): Lot {
       capVrai: nombre(a.true_heading),
       monteeMs: convertir(a.baro_rate ?? a.geom_rate, piedsMinVersMs),
       roulis: nombre(a.roll),
+      trajet: texte(a.trajet),
       details: {
         proprietaire: texte(a.ownOp),
         annee: texte(a.year),

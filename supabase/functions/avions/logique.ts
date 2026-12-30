@@ -1,5 +1,5 @@
 // Logique du proxy, séparée de Supabase pour pouvoir la tester.
-import { type Depart, aRetenir, lireTrace, resumer, urlTrace } from './traces.ts';
+import { type Depart, type Troncon, aRetenir, joindre, lireTrace, resumer, urlTrace } from './traces.ts';
 import { URLS_ALERTES, lireAlertes, lireRapports, urlRapports } from './dangers.ts';
 
 /** Rayon de chaque demande, le maximum permis par adsb.fi. */
@@ -25,7 +25,7 @@ export const urlMeteo = (lat: number, lon: number) =>
 /** Seuls les champs lus par le site sont renvoyés : la réponse est bien plus légère. */
 const CHAMPS_AVION = (
   'hex flight r t desc lat lon seen_pos alt_baro alt_geom gs track true_heading baro_rate geom_rate roll type ownOp year category dbFlags squawk ' +
-  'emergency nav_altitude_mcp nav_heading nav_qnh nav_modes ias tas mach mag_heading track_rate wd ws oat messages rssi'
+  'emergency nav_altitude_mcp nav_heading nav_qnh nav_modes ias tas mach mag_heading track_rate wd ws oat messages rssi trajet'
 ).split(' ');
 const CHAMPS_METEO = ['icaoId', 'obsTime', 'rawOb', 'lat', 'lon'];
 type Objet = Record<string, unknown>;
@@ -38,6 +38,7 @@ interface Demande {
   secoursMs: number;
   /** Deuxième source, facultative : ses avions complètent la première. */
   complement?: string;
+  flyitaly?: string;
   /** Plusieurs adresses lues ensemble : `alleger` reçoit la liste, avec `null` pour celles en panne. */
   urls?: string[];
   /** La réponse est du texte, pas du JSON. */
@@ -94,6 +95,8 @@ function lireDemande(q: URLSearchParams): Demande | null {
     cle: `${zone.lat},${zone.lon},${zone.dist}`,
     url: `https://opendata.adsb.fi/api/v3/lat/${zone.lat}/lon/${zone.lon}/dist/${zone.dist}`,
     complement: `https://api.adsb.lol/v2/point/${zone.lat}/${zone.lon}/${zone.dist}`,
+    // Leur rayon est en kilomètres. `with=route` ajoute le trajet observé de chaque numéro de vol.
+    flyitaly: `${FLYITALY}/v2/lat/${zone.lat}/lon/${zone.lon}/dist/${Math.floor(zone.dist * 1.852)}?with=route`,
     fraisMs: AGE_FRAIS_MS,
     secoursMs: AGE_SECOURS_MS,
     alleger: (c) => {
@@ -103,6 +106,7 @@ function lireDemande(q: URLSearchParams): Demande | null {
   };
 }
 
+export const FLYITALY = 'https://api.flyitalyadsb.com';
 interface Lot { now: number; ac: Objet[] }
 const enMs = (t: number) => (t < 1e11 ? t * 1000 : t);
 
@@ -119,7 +123,10 @@ export function fusionner(a: Lot, b: Lot): Lot {
     // Âge de la position ramené à l'heure de la première source. Un âge négatif ferait reculer l'avion ensuite.
     const age = Math.round(Math.max(0, x.seen_pos + retard) * 1000) / 1000;
     const vu = par.get(x.hex);
-    if (vu && typeof vu.seen_pos === 'number' && vu.seen_pos <= age + 0.3) continue;
+    if (vu && typeof vu.seen_pos === 'number' && vu.seen_pos <= age + 0.3) {
+      if (x.trajet) par.set(x.hex, { ...vu, trajet: x.trajet });
+      continue;
+    }
     par.set(x.hex, { ...vu, ...x, seen_pos: age });
   }
   return { now, ac: [...par.values()] };
@@ -132,7 +139,11 @@ export function fusionner(a: Lot, b: Lot): Lot {
 const RESERVE = 250;
 let complementApres = 0;
 let tracesApres = 0;
-export const oublierPannes = () => void (complementApres = tracesApres = 0);
+export const oublierPannes = () => {
+  complementApres = tracesApres = flyitalyApres = 0;
+  copies.clear();
+  traces.length = 0;
+};
 
 function noterQuota(rep: Response): void {
   const lire = (nom: string) => Number.parseInt(rep.headers.get(nom) ?? '', 10);
@@ -143,7 +154,58 @@ function noterQuota(rep: Response): void {
   else if (reste < RESERVE) complementApres = fin;
 }
 
-async function completer(d: Demande, o: Outils): Promise<Lot | null> {
+/** 30 demandes par minute et 300 000 par mois : la même réponse sert deux ou trois fois. */
+const COPIE_MS = 4500;
+const COPIE_MAX_MS = 15_000;
+let flyitalyApres = 0;
+const copies = new Map<string, { lot: Lot; recu: number }>();
+
+/** Appelle FlyItalyADSB en respectant ses limites. `null` : en pause. */
+async function appelerFlyitaly(url: string, o: Outils, delaiMs?: number): Promise<Response | null> {
+  if (!o.flyitaly || Date.now() < flyitalyApres) return null;
+  const rep = await o.appeler(url, delaiMs);
+  const lire = (nom: string) => Number(rep.headers.get(nom)) || 0;
+  const [vus, max] = [lire('x-fia-used-month'), lire('x-fia-quota-month')];
+  let pause = 0;
+  if (rep.status === 429) pause = lire('retry-after') || 3600;
+  else if (rep.status === 401 || rep.status === 403) pause = 1800;
+  else if (max && vus > max * 0.98) pause = 3600;
+  if (pause) {
+    console.warn(`FlyItalyADSB en pause ${pause} s : ${rep.status}, ${vus}/${max} ce mois-ci`);
+    flyitalyApres = Date.now() + pause * 1000;
+  }
+  return rep;
+}
+
+async function lireFlyitaly(d: Demande, o: Outils): Promise<Lot | null> {
+  if (!d.flyitaly) return null;
+  const copie = copies.get(d.cle);
+  const age = copie ? Date.now() - copie.recu : Infinity;
+  if (age < COPIE_MS) return copie!.lot;
+  try {
+    const rep = await appelerFlyitaly(d.flyitaly, o, 2500);
+    if (rep?.ok) {
+      const { now, ac } = (await rep.json()) as { now?: unknown; ac?: unknown };
+      if (typeof now !== 'number' || !Array.isArray(ac)) throw new Error('FlyItalyADSB : réponse inattendue');
+      const lot = { now, ac: ac.map((a: Objet) => {
+        const r = a.route as { from_iata?: string; to_iata?: string } | undefined;
+        return garder(r?.from_iata && r.to_iata ? { ...a, trajet: `${r.from_iata}-${r.to_iata}` } : a, CHAMPS_AVION);
+      }) };
+      if (!copies.size) console.log(`FlyItalyADSB : ${ac.length} avions, ${rep.headers.get('x-fia-used-month')} demandes ce mois-ci`);
+      if (copies.size > 8) copies.clear();
+      copies.set(d.cle, { lot, recu: Date.now() });
+      return lot;
+    }
+  } catch (e) {
+    console.warn(e);
+  }
+  return age < COPIE_MAX_MS ? copie!.lot : null;
+}
+
+/** FlyItalyADSB d'abord ; adsb.lol prend la relève, pour garder son petit quota. */
+const completer = async (d: Demande, o: Outils) => (await lireFlyitaly(d, o)) ?? completerLol(d, o);
+
+async function completerLol(d: Demande, o: Outils): Promise<Lot | null> {
   if (!d.complement || Date.now() < complementApres) return null;
   try {
     const rep = await o.appeler(d.complement, 2500);
@@ -158,6 +220,47 @@ async function completer(d: Demande, o: Outils): Promise<Lot | null> {
   }
 }
 
+/** La carte prend 14 demandes par minute au plus ; le reste va aux traces. */
+const TRACES_MIN = 14;
+const traces: number[] = [];
+
+const jourUtc = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+/** Vols d'aujourd'hui selon FlyItalyADSB, avec la veille si l'avion était déjà en vol à minuit (UTC). */
+async function vuParFlyitaly(hex: string, o: Outils): Promise<Troncon[] | null> {
+  const lire = async (t: number) => {
+    while (traces.length && Date.now() - traces[0] > 60_000) traces.shift();
+    if (traces.length >= TRACES_MIN) throw new Error('Assez de traces pour cette minute');
+    traces.push(Date.now());
+    const rep = await appelerFlyitaly(`${FLYITALY}/v2/history/${hex}/${jourUtc(t)}`, o);
+    if (!rep?.ok) return null;
+    return (await rep.json()) as unknown;
+  };
+  try {
+    const jour = await lire(Date.now());
+    const vols = lireTrace(jour);
+    if (!vols || vols.length !== 1 || vols[0].de || vols[0].a) return vols;
+    return lireTrace(joindre(await lire(Date.now() - 86_400_000), jour));
+  } catch (e) {
+    console.warn(e);
+    return null;
+  }
+}
+
+async function vuParLol(hex: string, o: Outils): Promise<Troncon[] | null> {
+  if (Date.now() < tracesApres) return null;
+  try {
+    const rep = await o.appeler(urlTrace(hex));
+    noterQuota(rep);
+    const vols = rep.status === 404 ? [] : rep.ok ? lireTrace(await rep.json()) : null;
+    if (!vols) throw new Error(`Trace ${hex} : ${rep.status}`);
+    return vols;
+  } catch (e) {
+    console.warn(e);
+    return null;
+  }
+}
+
 const DEPARTS_MAX = 6;
 interface Copie extends Depart { ttl: number }
 
@@ -166,34 +269,31 @@ async function lireDeparts(q: string, o: Outils): Promise<Record<string, Depart>
   const demandes = [...new Set(q.split(','))];
   if (demandes.length > DEPARTS_MAX || !demandes.every((x) => /^[0-9a-f]{6}\.[A-Z\d]{0,8}$/.test(x))) return null;
   const cles = demandes.flatMap((x) => [`depart:${x}`, `vol:${x.slice(7)}`]);
-  const copies = new Map((await o.lire(cles)).map((c) => [c.cle, c]));
+  const gardes = new Map((await o.lire(cles)).map((c) => [c.cle, c]));
   const nouveaux: Record<string, string> = {};
   const rendus = await Promise.all(demandes.map(async (x): Promise<[string, Depart] | null> => {
     const [hex, vol] = x.split('.');
-    const copie = copies.get(`depart:${x}`);
-    const connu = copies.get(`vol:${vol}`);
+    const copie = gardes.get(`depart:${x}`);
+    const connu = gardes.get(`vol:${vol}`);
     const avant = connu ? (JSON.parse(connu.corps) as NonNullable<Depart['avant']>) : null;
     if (copie) {
       const { ttl, ...d } = JSON.parse(copie.corps) as Copie;
       if (copie.age_ms < ttl) return [x, { ...d, avant: d.avant ?? avant }];
     }
-    if (Date.now() < tracesApres) return null;
-    try {
-      const rep = await o.appeler(urlTrace(hex));
-      noterQuota(rep);
-      const vols = rep.status === 404 ? [] : rep.ok ? lireTrace(await rep.json()) : null;
-      if (!vols) throw new Error(`Trace ${hex} : ${rep.status}`);
-      const d = resumer(vols, vol || null);
-      // Le départ d'un vol de ligne ne change pas. Un petit avion se pose et repart souvent sous le même nom.
-      const ligne = /^[A-Z]{3}\d/.test(vol);
-      const ttl = !d.de || d.a ? 600_000 : ligne ? 10 * 3_600_000 : 1_800_000;
-      nouveaux[`depart:${x}`] = JSON.stringify({ ...d, ttl } satisfies Copie);
-      for (const [cle, v] of Object.entries(aRetenir(vols))) nouveaux[cle] = JSON.stringify(v);
-      return [x, { ...d, avant: d.avant ?? avant }];
-    } catch (e) {
-      console.warn(e);
-      return null;
+    let vols = await vuParFlyitaly(hex, o);
+    // Décollage non capté par le premier réseau : l'autre l'a peut-être vu.
+    if (!vols?.at(-1)?.de) {
+      const autres = await vuParLol(hex, o);
+      if (autres && (!vols || autres.at(-1)?.de)) vols = autres;
     }
+    if (!vols) return null;
+    const d = resumer(vols, vol || null);
+    // Le départ d'un vol de ligne ne change pas. Un petit avion se pose et repart souvent sous le même nom.
+    const ligne = /^[A-Z]{3}\d/.test(vol);
+    const ttl = !d.de || d.a ? 600_000 : ligne ? 10 * 3_600_000 : 1_800_000;
+    nouveaux[`depart:${x}`] = JSON.stringify({ ...d, ttl } satisfies Copie);
+    for (const [cle, v] of Object.entries(aRetenir(vols))) nouveaux[cle] = JSON.stringify(v);
+    return [x, { ...d, avant: d.avant ?? avant }];
   }));
   if (Object.keys(nouveaux).length) await o.retenir(nouveaux);
   return Object.fromEntries(rendus.filter((r) => r !== null));
@@ -209,6 +309,8 @@ export interface Outils {
   appeler(url: string, delaiMs?: number): Promise<Response>;
   dormir(ms: number): Promise<void>;
   origines: string[];
+  /** Vrai si la clé de FlyItalyADSB est installée. */
+  flyitaly?: boolean;
 }
 
 export function validerZone(q: URLSearchParams): { lat: number; lon: number; dist: number } | null {
@@ -277,12 +379,20 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
         await o.enregistrer(d.cle, corps);
         return succes(corps);
       }
-      const [rep, plus] = await Promise.all([o.appeler(d.url), completer(d, o)]);
+      const [rep, plus] = await Promise.all([o.appeler(d.url).catch((e) => new Response(String(e), { status: 504 })), completer(d, o)]);
+      // adsb.fi en panne : l'autre réseau suffit pour ne pas vider la carte.
+      const seul = async () => {
+        const corps = JSON.stringify({ ...plus!, now: enMs(plus!.now) });
+        await o.enregistrer(d.cle, corps);
+        return succes(corps);
+      };
       if (rep.status === 429 && d.complement) {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);
         await o.bloquer(s * 1000);
+        if (plus?.ac.length) return await seul();
         return secours ? succes(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
       }
+      if (!rep.ok && plus?.ac.length) return await seul();
       if (!rep.ok) throw new Error(`${d.url} : ${rep.status}`);
       const utile = d.alleger(await (d.texte ? rep.text() : rep.json()));
       if (!utile) throw new Error('Réponse inattendue');
