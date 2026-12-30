@@ -1,4 +1,5 @@
 // Logique du proxy, séparée de Supabase pour pouvoir la tester.
+import { type Depart, aRetenir, lireTrace, resumer, urlTrace } from './traces.ts';
 import { URLS_ALERTES, lireAlertes, lireRapports, urlRapports } from './dangers.ts';
 
 /** Rayon de chaque demande, le maximum permis par adsb.fi. */
@@ -124,25 +125,84 @@ export function fusionner(a: Lot, b: Lot): Lot {
   return { now, ac: [...par.values()] };
 }
 
-/** Après un refus ou une panne, la deuxième source est laissée tranquille une minute. */
+/**
+ * adsb.lol permet 500 demandes par jour et par adresse. La moitié est réservée aux traces, qui donnent les départs :
+ * sinon, compléter la carte toutes les 2 secondes épuiserait tout en un quart d'heure.
+ */
+const RESERVE = 250;
 let complementApres = 0;
-export const oublierPannes = () => void (complementApres = 0);
+let tracesApres = 0;
+export const oublierPannes = () => void (complementApres = tracesApres = 0);
+
+function noterQuota(rep: Response): void {
+  const lire = (nom: string) => Number.parseInt(rep.headers.get(nom) ?? '', 10);
+  const reste = lire('x-ratelimit-remaining');
+  const fin = Date.now() + (lire('retry-after') || lire('x-ratelimit-reset') || 60) * 1000;
+  if (rep.status === 429) complementApres = tracesApres = fin;
+  else if (reste < 10) complementApres = tracesApres = fin;
+  else if (reste < RESERVE) complementApres = fin;
+}
 
 async function completer(d: Demande, o: Outils): Promise<Lot | null> {
   if (!d.complement || Date.now() < complementApres) return null;
   try {
     const rep = await o.appeler(d.complement, 2500);
+    noterQuota(rep);
     if (!rep.ok) throw new Error(`${d.complement} : ${rep.status}`);
     const lot = d.alleger(await rep.json()) as Lot | null;
     return lot && typeof lot.now === 'number' ? lot : null;
   } catch (e) {
     console.warn(e);
-    complementApres = Date.now() + 60_000;
+    complementApres = Math.max(complementApres, Date.now() + 60_000);
     return null;
   }
 }
 
+const DEPARTS_MAX = 6;
+interface Copie extends Depart { ttl: number }
+
+/** Départs vus dans les traces. Un avion absent de la réponse n'a pas pu être lu : le site peut réessayer plus tard. */
+async function lireDeparts(q: string, o: Outils): Promise<Record<string, Depart> | null> {
+  const demandes = [...new Set(q.split(','))];
+  if (demandes.length > DEPARTS_MAX || !demandes.every((x) => /^[0-9a-f]{6}\.[A-Z\d]{0,8}$/.test(x))) return null;
+  const cles = demandes.flatMap((x) => [`depart:${x}`, `vol:${x.slice(7)}`]);
+  const copies = new Map((await o.lire(cles)).map((c) => [c.cle, c]));
+  const nouveaux: Record<string, string> = {};
+  const rendus = await Promise.all(demandes.map(async (x): Promise<[string, Depart] | null> => {
+    const [hex, vol] = x.split('.');
+    const copie = copies.get(`depart:${x}`);
+    const connu = copies.get(`vol:${vol}`);
+    const avant = connu ? (JSON.parse(connu.corps) as NonNullable<Depart['avant']>) : null;
+    if (copie) {
+      const { ttl, ...d } = JSON.parse(copie.corps) as Copie;
+      if (copie.age_ms < ttl) return [x, { ...d, avant: d.avant ?? avant }];
+    }
+    if (Date.now() < tracesApres) return null;
+    try {
+      const rep = await o.appeler(urlTrace(hex));
+      noterQuota(rep);
+      const vols = rep.status === 404 ? [] : rep.ok ? lireTrace(await rep.json()) : null;
+      if (!vols) throw new Error(`Trace ${hex} : ${rep.status}`);
+      const d = resumer(vols, vol || null);
+      // Le départ d'un vol de ligne ne change pas. Un petit avion se pose et repart souvent sous le même nom.
+      const ligne = /^[A-Z]{3}\d/.test(vol);
+      const ttl = !d.de || d.a ? 600_000 : ligne ? 10 * 3_600_000 : 1_800_000;
+      nouveaux[`depart:${x}`] = JSON.stringify({ ...d, ttl } satisfies Copie);
+      for (const [cle, v] of Object.entries(aRetenir(vols))) nouveaux[cle] = JSON.stringify(v);
+      return [x, { ...d, avant: d.avant ?? avant }];
+    } catch (e) {
+      console.warn(e);
+      return null;
+    }
+  }));
+  if (Object.keys(nouveaux).length) await o.retenir(nouveaux);
+  return Object.fromEntries(rendus.filter((r) => r !== null));
+}
+
 export interface Outils {
+  /** Lecture et écriture par lot, sans verrou. */
+  lire(cles: string[]): Promise<{ cle: string; corps: string; age_ms: number }[]>;
+  retenir(lot: Record<string, string>): Promise<void>;
   reserver(cle: string, ageMaxMs: number): Promise<{ corps: string | null; age_ms: number | null; reserve: boolean }>;
   enregistrer(cle: string, corps: string): Promise<void>;
   bloquer(ms: number): Promise<void>;
@@ -187,7 +247,13 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
     return new Response(null, { status: 204, headers: { ...entetes, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '86400' } });
   }
   if (req.method !== 'GET') return erreur(405, 'Méthode non permise');
-  const d = lireDemande(new URL(req.url).searchParams);
+  const q = new URL(req.url).searchParams;
+  const departs = q.get('departs');
+  if (departs) {
+    const l = await lireDeparts(departs, o);
+    return l ? succes(JSON.stringify(l)) : erreur(400, 'Avions non permis');
+  }
+  const d = lireDemande(q);
   if (!d) return erreur(400, 'Zone non permise');
 
   for (let essai = 0; essai < 4; essai++) {

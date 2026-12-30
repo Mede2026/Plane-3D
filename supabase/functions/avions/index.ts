@@ -17,6 +17,8 @@ async function rpc(nom: string, params: Record<string, unknown>): Promise<Respon
 const outils: Outils = {
   reserver: async (p_cle, p_age_max_ms) => (await (await rpc('reserver_avions', { p_cle, p_age_max_ms })).json())[0],
   enregistrer: async (p_cle, p_corps) => void (await rpc('enregistrer_avions', { p_cle, p_corps })),
+  lire: async (p_cles) => (await rpc('lire_avions', { p_cles })).json(),
+  retenir: async (p_lot) => void (await rpc('retenir_avions', { p_lot })),
   bloquer: async (p_ms) => void (await rpc('bloquer_avions', { p_ms })),
   appeler: (url, delai = 6000) => fetch(url, { signal: AbortSignal.timeout(delai) }),
   dormir: (ms) => new Promise((r) => setTimeout(r, ms)),

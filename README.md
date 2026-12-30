@@ -124,6 +124,7 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - La météo au toucher demande la prévision à Open-Meteo directement depuis l'appareil. Limite gratuite : 10 000 demandes par jour et par adresse Internet. Avec un VPN, l'adresse est partagée et la limite peut être atteinte : le site montre alors la mesure de l'aéroport le plus proche.
 - Les retards d'aéroports viennent de la FAA : États-Unis seulement.
 - Les trajets viennent de bases publiques qui se trompent parfois : ils sont « probables ».
+- Le vrai départ d'un avion est lu dans sa trace des dernières 24 heures (adsb.lol, 500 demandes par jour). La destination vient des bases, ou du dernier vol du même numéro vu par le site ; elle manque parfois.
 - Le vol, le propriétaire et la photo sont demandés à adsbdb et adsb.lol seulement quand tu touches un avion. Ta position reste dans ton appareil.
 - Les avions sont affichés avec 5 secondes de retard, pour un mouvement fluide.
 - La nuit suit le vrai Soleil, mais le sol s'assombrit seulement quand on s'approche ou qu'on suit un avion. Un seul avion à la fois éclaire le sol.

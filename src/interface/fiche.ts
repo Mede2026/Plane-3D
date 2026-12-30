@@ -1,5 +1,7 @@
 import { CATALOGUE, type ChoixModele } from '../carte/modeles';
 import { rvb } from '../carte/couleurs';
+import { type Depart, type Parcours, combiner, demanderDepart, nommer } from '../donnees/departs';
+import { chargerAeroports } from '../donnees/lieux';
 import { type Aeroport, type Infos, chargerInfos, chargerPhoto, distanceSphere } from '../donnees/infos';
 import type { Livree } from '../carte/livrees';
 import type { Rarete } from '../donnees/rares';
@@ -53,6 +55,9 @@ export class Fiche {
   private livree: Livree | null = null;
   private infosDe = '';
   private infos: Infos | null = null;
+  private parcours: Parcours | null = null;
+  /** « d'un petit aérodrome près de… », quand le départ n'a pas de vols réguliers. */
+  private petit = '';
   private plusPres = Infinity;
   private devinee: Aeroport | null = null;
   private hauteurSol: number | null = null;
@@ -65,7 +70,7 @@ export class Fiche {
       <header><div><h2></h2><p class="modele"></p></div>
         <button type="button" class="fermer" aria-label="Fermer la fiche"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
       <a class="cliche" target="_blank" rel="noopener" hidden><img alt="" loading="lazy" referrerpolicy="no-referrer"><small></small></a>
-      <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em>Trajet probable</em></div>
+      <div class="trajet" hidden><b class="de"></b><i></i><b class="vers"></b><span class="de-v"></span><span class="vers-v"></span><em></em></div>
       <p class="arrivee"></p>
       <p class="rare" hidden></p>
       <dl class="mesures">${LIGNES.map(([id, nom]) => `<div><dt>${nom}</dt><dd data-id="${id}"></dd></div>`).join('')}</dl>
@@ -127,24 +132,37 @@ export class Fiche {
 
   /** Aéroport d'arrivée de l'avion affiché : celui du vol, sinon celui vers lequel il descend. */
   get arrivee(): Aeroport | null {
-    return this.infos?.trajet?.a ?? this.devinee;
+    return this.parcours?.a ?? this.devinee;
   }
   /** Vrai si aucune base ne donne la destination : on peut alors la deviner. */
   get sansTrajet(): boolean {
-    return this.infos !== null && !this.infos.trajet;
+    return this.infos !== null && !this.parcours?.a;
   }
   deviner(a: Aeroport | null): void {
+    if (a?.code === this.devinee?.code) return;
     this.devinee = a;
+    this.dessinerTrajet();
+  }
+
+  private dessinerTrajet(): void {
+    const { de = null, vu = false } = this.parcours ?? {};
+    const a = this.arrivee;
+    this.q('.trajet').hidden = !de && !this.parcours?.a;
+    this.q('.de').textContent = de?.code ?? '?';
+    this.q('.de-v').textContent = de?.ville ?? 'départ non capté';
+    this.q('.vers').textContent = a?.code ?? '?';
+    this.q('.vers-v').textContent = a?.ville ?? 'non publiée';
+    this.q('.trajet em').textContent = vu ? 'Départ confirmé' : 'Trajet probable';
   }
 
   private ecrireArrivee(r: Releve, maintenant: number, resteM: number | null, moments: Vol): void {
-    const vol = this.infos?.trajet;
-    if (vol && !r.auSol) {
+    const vol = this.parcours;
+    if (vol?.a && !r.auSol) {
       const d = distanceSphere(r.lat, r.lon, vol.a.lat, vol.a.lon);
       this.plusPres = Math.min(this.plusPres, d);
       if (d > this.plusPres + ELOIGNEMENT) {
-        this.infos!.trajet = null;
-        this.q('.trajet').hidden = true;
+        this.parcours = vol.vu ? { ...vol, a: null } : null;
+        this.dessinerTrajet();
       }
     }
     const { arrivee } = this;
@@ -153,11 +171,12 @@ export class Fiche {
     let texte = '';
     if (arrivee) {
       const d = resteM ?? distanceSphere(r.lat, r.lon, arrivee.lat, arrivee.lon);
-      texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : !vol || !this.infos?.trajet ? `Il descend vers ${arrivee.ville} (${arrivee.code}), d’après sa trajectoire : encore ${Math.round(d / 1000)} km` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
+      texte = d < 8000 && r.auSol ? `Arrivé à ${arrivee.ville}.` : !this.parcours?.a ? `Il descend vers ${arrivee.ville} (${arrivee.code}), d’après sa trajectoire : encore ${Math.round(d / 1000)} km` : `Encore ${Math.round(d / 1000)} km jusqu’à ${arrivee.ville}`;
       if (!r.auSol && (r.vitesseMs ?? 0) > 60) texte += `, vers ${heureExacte(maintenant + dureeVol(d, r.vitesseMs!) * 1000).slice(0, 5)} (estimation).`;
     } else if (this.infos) {
       const ligne = /^[A-Z]{3}\d/.test(r.indicatif ?? '');
-      texte = ligne ? 'Destination absente des bases gratuites.' : 'Vol privé : sa destination n’est pas publique.';
+      texte = this.petit ? `Parti ${this.petit}. ` : '';
+      texte += ligne ? 'Aucune source gratuite ne donne encore sa destination.' : 'Vol privé : sa destination n’est pas publique.';
       if (!r.auSol) texte += ' La ligne bleue montre sa direction pour les 5 prochaines minutes. L’aéroport s’affichera quand il descendra vers une piste.';
     }
     const hm = (ms: number) => heureExacte(ms).slice(0, 5);
@@ -186,6 +205,8 @@ export class Fiche {
     this.infos = null;
     this.plusPres = Infinity;
     this.devinee = null;
+    this.parcours = null;
+    this.petit = '';
     this.q('.trajet').hidden = true;
     this.q('.photo').hidden = true;
     this.q('.cliche').hidden = true;
@@ -199,17 +220,28 @@ export class Fiche {
       img.alt = `Photo de cet avion par ${p.auteur}`;
       a.querySelector('small')!.textContent = `© ${p.auteur} · planespotters.net`;
     });
-    void chargerInfos(r.hex, r.indicatif, r).then((i) => {
+    let depart: Depart | null = null;
+    // Les bases répondent en premier ; la trace de l'avion corrige ensuite.
+    const reunir = async () => {
+      const aeroports = await chargerAeroports();
+      if (this.infosDe !== cle || !this.infos) return;
+      this.parcours = combiner(this.infos.trajets, depart, this.dernier ?? r, aeroports);
+      const de = depart?.de;
+      if (de?.sol && !nommer(de, aeroports)) {
+        const pres = aeroports.map((a) => ({ a, d: distanceSphere(a.lat, a.lon, de.lat, de.lon) })).sort((x, y) => x.d - y.d)[0];
+        this.petit = pres && pres.d < 80_000 ? `d’un petit aérodrome, à ${Math.round(pres.d / 1000)} km de ${pres.a.nom}` : 'd’un petit aérodrome';
+      }
+      this.dessinerTrajet();
+    };
+    void demanderDepart(r.hex, r.indicatif).then((d) => {
+      depart = d;
+      void reunir();
+    });
+    void chargerInfos(r.hex, r.indicatif).then((i) => {
       if (this.infosDe !== cle) return;
       this.infos = i;
+      void reunir();
       this.entete(r);
-      this.q('.trajet').hidden = !i.trajet;
-      if (i.trajet) {
-        this.q('.de').textContent = i.trajet.de.code;
-        this.q('.vers').textContent = i.trajet.a.code;
-        this.q('.de-v').textContent = i.trajet.de.ville;
-        this.q('.vers-v').textContent = i.trajet.a.ville;
-      }
       this.q('.photo').hidden = !i.photo;
       if (i.photo) this.q<HTMLAnchorElement>('.photo').href = i.photo;
       if (this.dernier) this.dessinerTout(this.dernier);
@@ -257,6 +289,7 @@ export class Fiche {
     this.infosDe = '';
     this.infos = null;
     this.devinee = null;
+    this.parcours = null;
   }
 }
 

@@ -4,21 +4,15 @@ import { metresVersPieds } from '../mouvement/unites';
 
 const pieds = (m: number) => `${Math.round(metresVersPieds(m) / 100) * 100}`.replace(/(\d)(?=(\d{3})+$)/g, '$1 ');
 
-/** Écarte des hauteurs triées d'au moins `pas`, en restant entre `min` et `max`. */
-export function placer(ys: number[], pas: number, min: number, max: number): number[] {
-  const r = ys.map((v) => Math.min(max, Math.max(min, v)));
-  for (let i = 1; i < r.length; i++) r[i] = Math.max(r[i], r[i - 1] + pas);
-  if (r.length) r[r.length - 1] = Math.min(max, r[r.length - 1]);
-  for (let i = r.length - 2; i >= 0; i--) r[i] = Math.min(r[i], r[i + 1] - pas);
-  return r;
-}
-
 /** Coupe verticale du ciel : la légende des couleurs, avec un trait par avion à sa vraie altitude. */
 export class Echelle {
   private ctx: CanvasRenderingContext2D;
   private liste: HTMLElement;
   private boutons = new Map<string, HTMLButtonElement>();
   private prochain = 0;
+  private defile = -Infinity;
+  private placee = false;
+  private altitudes: number[] = [];
   ouverte = false;
 
   /** Toucher l'échelle l'agrandit ; toucher un avion de la liste mène à lui. */
@@ -30,6 +24,8 @@ export class Echelle {
     this.ctx = this.toile.getContext('2d')!;
     this.liste = boite.querySelector('.niveaux')!;
     boite.querySelector<HTMLButtonElement>('.ouvrir')!.onclick = () => this.basculer(!this.ouverte);
+    this.liste.addEventListener('scroll', () => (this.defile = performance.now()), { passive: true });
+    this.toile.onpointerdown = this.toile.onpointermove = (e) => this.viser(e);
     this.liste.onclick = (e) => {
       const hex = (e.target as Element).closest<HTMLElement>('[data-hex]')?.dataset.hex;
       if (!hex) return;
@@ -43,6 +39,8 @@ export class Echelle {
   basculer(ouverte: boolean): void {
     this.ouverte = ouverte;
     this.prochain = 0;
+    this.defile = -Infinity;
+    this.placee = false;
     this.boite.classList.toggle('ouverte', ouverte);
     document.body.classList.toggle('echelle-ouverte', ouverte);
     const b = this.boite.querySelector<HTMLButtonElement>('.ouvrir')!;
@@ -50,42 +48,68 @@ export class Echelle {
     b.setAttribute('aria-label', ouverte ? 'Fermer la liste des avions par altitude' : 'Agrandir l’échelle : avions par altitude');
   }
 
-  /** Un nom par avion, à sa hauteur, sans chevauchement. Les plus proches de la caméra d'abord s'il en manque. */
-  private nommer(visuels: Visuel[], y: (m: number) => number, h: number, choisi: string | null): void {
+  /** Tous les avions, du plus haut au plus bas. La liste défile. */
+  private nommer(visuels: Visuel[], choisi: string | null): void {
     const t = performance.now();
     if (t < this.prochain) return;
     this.prochain = t + 1000;
-    const pas = 34;
-    const places = Math.floor((h - 8) / pas);
-    const vus = visuels
-      .filter((v) => v.avion.opacite > 0.3 && !v.avion.sortant && v.avion.etat)
-      .sort((a, b) => Number(b.avion.hex === choisi) - Number(a.avion.hex === choisi) || a.distance - b.distance)
-      .slice(0, places)
-      .sort((a, b) => b.altitude - a.altitude);
-    const ys = placer(vus.map((v) => y(v.altitude)), pas, 4 + pas / 2, h - 4 - pas / 2);
+    const vus = visuels.filter((v) => v.avion.opacite > 0.3 && !v.avion.sortant && v.avion.etat).sort((a, b) => b.altitude - a.altitude);
+    this.altitudes = vus.map((v) => v.altitude);
+    // Changer l'ordre pendant que le doigt fait défiler couperait son élan.
+    const bouge = t - this.defile < 1500;
     const restants = new Set(this.boutons.keys());
     vus.forEach((v, i) => {
       const { hex } = v.avion;
       restants.delete(hex);
       let b = this.boutons.get(hex);
       if (!b) {
+        if (bouge) return;
         b = Object.assign(document.createElement('button'), { type: 'button' });
         b.dataset.hex = hex;
         b.append(document.createElement('b'), document.createElement('span'));
-        this.liste.append(b);
         this.boutons.set(hex, b);
       }
+      if (!bouge && this.liste.children[i] !== b) this.liste.insertBefore(b, this.liste.children[i] ?? null);
       const r = v.avion.etat!.releve;
       const textes = [r.indicatif ?? r.immatriculation ?? hex.toUpperCase(), v.avion.etat!.sol > 0.5 ? 'au sol' : `${pieds(v.altitude)} pi`];
       textes.forEach((x, k) => b!.children[k].textContent !== x && (b!.children[k].textContent = x));
-      b.style.top = `${ys[i]}px`;
       b.style.setProperty('--teinte', `rgb(${rvb(v.altitude).join(' ')})`);
       b.setAttribute('aria-pressed', String(hex === choisi));
     });
+    if (bouge) return;
     for (const hex of restants) {
       this.boutons.get(hex)!.remove();
       this.boutons.delete(hex);
     }
+    if (!this.placee && vus.length) {
+      this.placee = true;
+      this.boutons.get(choisi ?? '')?.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  /** Glisser le doigt sur l'échelle amène la liste à cette hauteur. */
+  private viser(e: PointerEvent): void {
+    if (!this.ouverte || (e.type === 'pointermove' && !e.buttons)) return;
+    const { top, height } = this.toile.getBoundingClientRect();
+    const alt = (ALT_MAX * (height - 10 - (e.clientY - top))) / (height - 20);
+    const i = this.altitudes.findIndex((x) => x <= alt);
+    const b = this.liste.children[i < 0 ? this.altitudes.length - 1 : i] as HTMLElement | undefined;
+    if (b) this.liste.scrollTop = b.offsetTop - this.liste.clientHeight / 2;
+  }
+
+  /** Encadre sur l'échelle les hauteurs visibles dans la liste. */
+  private montrerPartie(y: (m: number) => number): void {
+    const { liste, altitudes } = this;
+    const pas = liste.scrollHeight / Math.max(1, altitudes.length);
+    if (liste.scrollHeight <= liste.clientHeight + 1 || !altitudes.length) return;
+    const premier = Math.min(altitudes.length - 1, Math.max(0, Math.floor(liste.scrollTop / pas)));
+    const dernier = Math.min(altitudes.length - 1, Math.floor((liste.scrollTop + liste.clientHeight) / pas));
+    const [haut, bas] = [y(altitudes[premier]) - 4, y(altitudes[dernier]) + 4];
+    this.ctx.fillStyle = 'rgb(255 255 255 / .16)';
+    this.ctx.beginPath();
+    this.ctx.roundRect(this.toile.clientWidth - 56, haut, 54, bas - haut, 5);
+    this.ctx.fill();
+    this.ctx.fillStyle = 'rgb(220 233 243 / .85)';
   }
 
   dessiner(tous: Iterable<Visuel>, choisi: string | null): void {
@@ -121,7 +145,10 @@ export class Echelle {
       const texte = pi === 0 ? 'mer' : l > 70 && !this.ouverte ? `${pi / 1000} 000 pi` : `${pi / 1000}k`;
       ctx.fillText(texte, x - 26, y(pi * 0.3048));
     }
-    if (this.ouverte) this.nommer(visuels, y, h, choisi);
+    if (this.ouverte) {
+      this.nommer(visuels, choisi);
+      this.montrerPartie(y);
+    }
     let vu: Visuel | null = null;
     for (const v of visuels) {
       if (v.avion.opacite < 0.05) continue;

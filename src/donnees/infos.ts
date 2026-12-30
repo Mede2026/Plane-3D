@@ -15,7 +15,8 @@ export interface Trajet {
   source: string;
 }
 export interface Infos {
-  trajet: Trajet | null;
+  /** Trajets possibles selon les bases, à trier avec `combiner`. */
+  trajets: Trajet[];
   compagnie: string | null;
   proprietaire: string | null;
   pays: string | null;
@@ -123,8 +124,9 @@ export async function chargerTrajets(indicatif: string | null): Promise<Trajet[]
   const vol = estVol(indicatif);
   if (!vol) return [];
   // adsbdb connaît plus de vols (32 sur 36 lors d'un essai autour de Montréal, contre 20).
-  const base = trajetsDe(null, (await lire(`https://api.adsbdb.com/v0/callsign/${vol}`))?.response?.flightroute);
-  return base.length ? base : trajetsDe(await lireVrs(vol), undefined);
+  // Les deux bases ensemble : quand l'une a un vieux trajet, l'autre a parfois le bon.
+  const [base, vrs] = await Promise.all([lire(`https://api.adsbdb.com/v0/callsign/${vol}`), lireVrs(vol)]);
+  return trajetsDe(vrs, base?.response?.flightroute);
 }
 
 /** Photo de cet avion précis. Affichée avec le nom du photographe et un lien vers sa page, comme l'exige planespotters.net. */
@@ -137,7 +139,7 @@ export async function chargerPhoto(hex: string): Promise<{ image: string; page: 
   return { image, page: p.link, auteur: p.photographer };
 }
 
-export async function chargerInfos(hex: string, indicatif: string | null, ici: Ici): Promise<Infos> {
+export async function chargerInfos(hex: string, indicatif: string | null): Promise<Infos> {
   const vol = estVol(indicatif);
   const oaci = /^[0-9a-f]{6}$/i.test(hex) ? hex : null;
   const [vrs, base] = await Promise.all([
@@ -147,12 +149,10 @@ export async function chargerInfos(hex: string, indicatif: string | null, ici: I
   const avion: Json | undefined = base?.response?.aircraft;
   const route: Json | undefined = base?.response?.flightroute;
 
-  const candidats = trajetsDe(vrs, route);
-
   const vignette = avion?.url_photo_thumbnail;
   const no = typeof vignette === 'string' ? /^https:\/\/airport-data\.com\/images\/[\w/]*\/(\d+)\.jpg$/.exec(vignette) : null;
   return {
-    trajet: choisirTrajet(candidats, ici),
+    trajets: trajetsDe(vrs, route),
     compagnie: route?.airline?.name ?? null,
     proprietaire: avion?.registered_owner || null,
     pays: avion?.registered_owner_country_name || null,

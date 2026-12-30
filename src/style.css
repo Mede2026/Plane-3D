@@ -168,9 +168,13 @@ h1 span { color: var(--or); margin-left: 2px; }
 }
 .echelle.ouverte .ouvrir { inset: 4px auto auto 4px; width: 40px; height: 40px; }
 .echelle.ouverte .ouvrir svg { display: inline; }
-.echelle.ouverte .niveaux { display: block; }
+.echelle.ouverte canvas { touch-action: none; cursor: ns-resize; }
+.echelle.ouverte .niveaux {
+  position: absolute; inset: 48px 62px 8px 8px; display: flex; flex-direction: column; gap: 3px;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin;
+}
 .niveaux button {
-  position: absolute; left: 48px; right: 62px; height: 32px; transform: translateY(-50%); display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex: none; height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 0 9px; border: 0; border-right: 3px solid var(--teinte); border-radius: 7px 2px 2px 7px; background: rgb(255 255 255 / 0.07); font: 400 11.5px var(--chiffres); white-space: nowrap;
 }
 .niveaux button:hover { background: rgb(255 255 255 / 0.16); }

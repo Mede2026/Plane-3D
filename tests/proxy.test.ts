@@ -17,6 +17,8 @@ function banc(reponse: () => Response, autre: () => Response = bonne) {
       return { corps: b.corps, age_ms: age, reserve };
     },
     async enregistrer(_cle, corps) { b.corps = corps; b.recu = b.t; },
+    async lire() { return []; },
+    async retenir() {},
     async bloquer(ms) { b.libre = Math.max(b.libre, b.t + ms); },
     async appeler(url) {
       const seconde = url.includes('adsb.lol');

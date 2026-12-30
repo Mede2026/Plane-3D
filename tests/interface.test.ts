@@ -6,20 +6,10 @@ import { regardMin } from '../src/carte/gestes';
 import { lireMetar } from '../src/donnees/meteo';
 import { SANS_DETAILS } from '../src/donnees/source';
 import { opposee } from '../src/interface/aeroport';
-import { placer } from '../src/interface/echelle';
 import { dureeVol, enDirect } from '../src/interface/fiche';
 import { FIABLE_S, marge } from '../src/mouvement/passages';
 import type { Etat } from '../src/mouvement/trajectoire';
 import { centreZone } from '../supabase/functions/avions/logique';
-
-describe('échelle agrandie', () => {
-  it('écarte les noms sans sortir du cadre et garde l’ordre', () => {
-    const r = placer([10, 12, 13, 200, 390, 395, 399], 30, 15, 385);
-    for (let i = 1; i < r.length; i++) expect(r[i] - r[i - 1]).toBeGreaterThanOrEqual(30);
-    expect(r[0]).toBeGreaterThanOrEqual(15);
-    expect(r.at(-1)).toBeLessThanOrEqual(385);
-  });
-});
 
 describe('valeurs en direct', () => {
   const releve = { altPressionM: 900, vitesseMs: 100, route: 10, capVrai: null, monteeMs: -3, details: SANS_DETAILS } as Etat['releve'];
