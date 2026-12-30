@@ -102,12 +102,15 @@ function ajouterImagesPrecises(carte: CesiumWidget): void {
   carte.scene.preRender.addEventListener(reglerFondu);
 }
 
-/** Vole vers une ville et la montre d'en haut, légèrement inclinée. */
+/** Regard droit vers le sol, sans inclinaison, nord en haut. Tout juste moins de 90° : la boussole reste définie. */
+export const DROIT = CMath.toRadians(-89.9);
+
+/** Vole vers une ville et la montre d'en haut, à plat. */
 export function allerA(carte: CesiumWidget, lat: number, lon: number, duration = 2.6): void {
   const calme = matchMedia('(prefers-reduced-motion: reduce)').matches;
   carte.camera.flyTo({
-    destination: Cartesian3.fromDegrees(lon, lat - 0.72, 76_000),
-    orientation: { heading: 0, pitch: CMath.toRadians(-44), roll: 0 },
+    destination: Cartesian3.fromDegrees(lon, lat, 90_000),
+    orientation: { heading: 0, pitch: DROIT, roll: 0 },
     duration: calme ? 0 : duration,
     easingFunction: EasingFunction.CUBIC_OUT,
   });
@@ -128,8 +131,8 @@ export function recentrer(carte: CesiumWidget, arrivee = false): void {
   const cam = carte.camera;
   if (arrivee) {
     cam.setView({
-      destination: Cartesian3.fromDegrees(ZONE.lon, ZONE.lat - 3.2, 420_000),
-      orientation: { heading: 0, pitch: CMath.toRadians(-48), roll: 0 },
+      destination: Cartesian3.fromDegrees(ZONE.lon, ZONE.lat, 420_000),
+      orientation: { heading: 0, pitch: DROIT, roll: 0 },
     });
   }
   allerA(carte, ZONE.lat, ZONE.lon, arrivee ? 4.2 : 1.8);

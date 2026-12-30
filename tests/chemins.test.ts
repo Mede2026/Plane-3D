@@ -45,6 +45,19 @@ describe('chemins volables', () => {
       volable(m, 2000);
     }
   });
+  it('un avion qui tourne à droite continue à droite, et l’inverse', () => {
+    for (const sens of [1, -1]) for (const cap of [160, 180, 200]) {
+      const a = { x: 0, y: 0, cap };
+      for (const l of [rejoindre(a, { x: 0, y: 60_000 }, 2000, 300, sens), relier(a, { x: 0, y: 60_000, cap: 0 }, 2000, 300, sens)]) {
+        expect(ecart(l[0].cap, l[2].cap) * sens).toBeGreaterThan(0);
+        expect(l.at(-1)!.y).toBeCloseTo(60_000, -1);
+        volable(l, 2000);
+      }
+    }
+    // Un petit dépassement ne fait pas faire un tour complet.
+    expect(rejoindre({ x: 0, y: 0, cap: 5 }, { x: 0, y: 60_000 }, 2000, 300, 1).at(-1)!.y).toBeCloseTo(60_000, -1);
+    expect(rejoindre({ x: 0, y: 0, cap: 5 }, { x: 0, y: 60_000 }, 2000, 300, 1).length).toBeLessThan(220);
+  });
   it('à 750 km/h, un demi-tour prend plus de 25 km', () => expect(Math.PI * rayonVirage(209)).toBeGreaterThan(25_000));
   it('refuse une destination derrière l’avion (cas réel de ASP642)', () => {
     const t = { de: { code: 'BOS', ville: '', lat: 42.36, lon: -71.01 }, a: { code: 'YOW', ville: '', lat: 45.32, lon: -75.67 }, source: 'x' };

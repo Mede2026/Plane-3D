@@ -3,7 +3,7 @@ import { combiner, nommer } from '../src/donnees/departs';
 import type { Trajet } from '../src/donnees/infos';
 import type { Endroit } from '../src/donnees/lieux';
 import { type Outils, oublierPannes, repondre } from '../supabase/functions/avions/logique';
-import { aRetenir, lireTrace, resumer } from '../supabase/functions/avions/traces';
+import { aRetenir, chemin, lireTrace, resumer } from '../supabase/functions/avions/traces';
 
 type P = [number, number, number, number | 'ground', number, number, number, number, { flight: string } | null];
 const pt = (min: number, lat: number, lon: number, alt: number | 'ground', vz = 0, vol = '', drapeau = 0): P => [min * 60, lat, lon, alt, 0, 0, drapeau, vz, vol ? { flight: `${vol}  ` } : null];
@@ -36,6 +36,22 @@ describe('trace d’un avion', () => {
     const vols = lireTrace({ timestamp: 0, trace: [pt(0, 44, -80, 30_000, 0, 'AAL1'), pt(20, 43.7, -79.7, 3000, -800), pt(90, 43.7, -79.6, 2500, 1800, 'AAL2', 3)] })!;
     expect(vols[0].a).toMatchObject({ lat: 43.7, sol: false });
     expect(vols[1].de).toMatchObject({ lon: -79.6, sol: false });
+  });
+  it('le nouveau numéro de vol arrive après la reprise du signal : ce n’est plus le vol de Munich', () => {
+    const vols = lireTrace({ timestamp: 0, trace: [pt(0, 48.35, 11.78, 'ground', 0, 'AFR23XY'), pt(3, 48.4, 11.6, 4000, 2000), pt(70, 49, 2.9, 5000, -900), pt(130, 49.02, 2.5, 8000, 400), pt(131, 49.02, 2.45, 9000, 2000), pt(132, 49, 2.3, 9900, 2000, 'AFR78LW')] })!;
+    expect(vols.map((v) => v.vol)).toEqual(['AFR23XY', 'AFR78LW']);
+    expect(vols[1].de).toMatchObject({ lat: 49.02 });
+  });
+  it('descendu bas, perdu de vue, puis en montée : il s’est posé', () => {
+    const vols = lireTrace({ timestamp: 0, trace: [pt(0, 48.35, 11.78, 'ground', 0, 'AFR1'), pt(3, 48.4, 11.6, 4000, 2000), pt(70, 49, 2.6, 900, -700), pt(80, 49.01, 2.5, 900, 2200)] })!;
+    expect(vols).toHaveLength(2);
+    expect(vols[1].de).toMatchObject({ lat: 49.01, sol: false });
+  });
+  it('la trace s’arrête à l’atterrissage du vol d’avant : ce départ ne vaut plus rien (EZY63VR)', () => {
+    const vols = lireTrace({ timestamp: 0, trace: [pt(0, 51.88, -0.36, 'ground', 0, 'EZY35JF'), pt(3, 51.8, -0.3, 4000, 2000), pt(54, 49, 2.6, 1000, -700)] })!;
+    expect(resumer(vols, 'EZY35JF', 55 * 60).de).toMatchObject({ lat: 51.88 });
+    expect(resumer(vols, 'EZY35JF', 130 * 60).de).toBeNull();
+    expect(resumer(vols, 'EZY63VR', 60 * 60).de).toBeNull();
   });
   it('refuse une réponse illisible', () => {
     expect(lireTrace(null)).toBeNull();
@@ -70,6 +86,22 @@ describe('réunion des sources', () => {
     expect(combiner([base('JFK', 'DOH')], { de: { ...YYC, sol: true }, a: null, avant: null }, route, LIEUX)).toMatchObject({ de: { code: 'YYC' }, a: null, vu: true });
     expect(combiner([base('YYC', 'YUL')], { de: { lat: 50, lon: -100, sol: true }, a: null, avant: null }, route, LIEUX)).toBeNull();
   });
+  it('ce qu’on voit passe avant tout : il vient de décoller de Montréal', () => {
+    const munich = { de: { ...YYC, sol: true }, a: null, avant: null };
+    const ici = { lat: 45.5, lon: -73.9, route: 270, monteeMs: 11, altPressionM: 900, auSol: false };
+    expect(combiner([base('YUL', 'DOH')], munich, { ...ici, decolle: YUL }, LIEUX)).toMatchObject({ de: { code: 'YUL' }, a: { code: 'DOH' }, vu: true });
+    // Décollage manqué : on n'affirme pas un départ impossible.
+    expect(combiner([], munich, ici, LIEUX)).toBeNull();
+    expect(combiner([base('YYC', 'JFK')], munich, ici, LIEUX)).toBeNull();
+    expect(combiner([base('YUL', 'DOH')], munich, { ...ici, route: 60 }, LIEUX)).toMatchObject({ de: { code: 'YUL' }, vu: false });
+  });
+  it('un vol de ligne qui se pose à Montréal ne vient pas de Montréal', () => {
+    const ici = { lat: 45.5, lon: -73.6, route: 240, monteeMs: -3.5, altPressionM: 400, auSol: false, indicatif: 'AFR1655' };
+    const d = { de: { ...YUL, sol: true }, a: null, avant: null };
+    expect(combiner([], d, ici, LIEUX)).toBeNull();
+    expect(combiner([base('YYC', 'YUL')], d, ici, LIEUX)).toMatchObject({ de: { code: 'YYC' }, a: { code: 'YUL' } });
+    expect(combiner([base('YUL', 'YYC')], d, ici, LIEUX)).toBeNull();
+  });
   it('sans trace, les bases suffisent', () => {
     expect(combiner([base('YYC', 'YUL')], null, route, LIEUX)).toMatchObject({ a: { code: 'YUL' }, vu: false });
   });
@@ -95,7 +127,15 @@ describe('départs par le relais', () => {
     const { appels, memoire, demander } = banc();
     for (let i = 0; i < 2; i++) expect((await (await demander('departs=c01234.WJA558')).json())['c01234.WJA558'].de.lat).toBe(51.1377);
     expect(appels).toHaveLength(1);
-    expect([...memoire.keys()]).toEqual(['depart:c01234.WJA558', 'vol:WJA559']);
+    expect([...memoire.keys()]).toEqual(['depart:2:c01234.WJA558', 'vol:WJA559']);
+  });
+  it('donne le chemin parcouru depuis le décollage', async () => {
+    const l = chemin(TRACE)!;
+    expect(l.map((p) => p[4])).toEqual([5000, 30_000]);
+    const { appels, demander } = banc();
+    for (let i = 0; i < 2; i++) expect(await (await demander('trace=c01234')).json()).toEqual(l);
+    expect(appels).toHaveLength(1);
+    expect((await demander('trace=../x')).status).toBe(400);
   });
   it('refuse les demandes étranges', async () => {
     const { appels, demander } = banc();

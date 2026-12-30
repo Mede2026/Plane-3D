@@ -124,6 +124,28 @@ export class Pistes {
     return mieux;
   }
 
+  /** Piste que cet avion vient de quitter : il monte, bas, et s'en éloigne dans l'axe. */
+  quittee(r: Releve, alt: number | null): Approche | null {
+    const cap = r.route ?? r.capVrai;
+    if (r.auSol || cap === null || alt === null || (r.monteeMs ?? 0) < 2.5 || (r.vitesseMs ?? 0) < 35) return null;
+    let mieux: Approche | null = null;
+    let min = Infinity;
+    for (const a of this.autour(r.lat, r.lon, 19_000)) {
+      const h = alt - a.alt;
+      const p = relatif(a, r.lat, r.lon);
+      const loin = Math.max(0, p.avant - a.longueur);
+      const de = Math.abs(ecart(a.cap, cap));
+      // Il monte d'au moins 4 % depuis le bout de la piste, et n'a pas encore fini son premier virage.
+      if (h < 5 || h > 1_600 || p.avant < 200 || loin > 14_000 || h < loin * 0.06 || de > 60 || Math.abs(p.cote) > 150 + loin * 0.35) continue;
+      const note = Math.abs(p.cote) + de * 15 + loin * 0.2 + (a.longueur < 1200 ? 300 : 0);
+      if (note < min) [min, mieux] = [note, a];
+    }
+    // Plus haut, il a pu tourner : avec un autre aéroport tout près (Newark et Teterboro), on ne devine pas.
+    const m = mieux as Approche | null;
+    if (m && alt - m.alt > 600 && this.autour(r.lat, r.lon, 25_000).some((a) => a.longueur > 1_500 && Math.hypot(a.lat - m.lat, ecart(a.lon, m.lon) * Math.cos(m.lat * RAD)) * M > 5_500)) return null;
+    return mieux;
+  }
+
   /** Retient les pistes utilisées, pour deviner celle des prochains avions. */
   observer(r: Releve, alt: number | null): void {
     if (r.auSol || alt === null || (r.monteeMs ?? 0) > -1 || (r.vitesseMs ?? 0) < 45) return;

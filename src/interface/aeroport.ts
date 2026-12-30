@@ -81,6 +81,7 @@ export class PanneauAeroport {
     private el: HTMLElement,
     private pistes: Pistes,
     private journal: Journal,
+    private decolles: ReadonlyMap<string, { lat: number; lon: number }>,
     private actions: { fermer: () => void; choisir: (hex: string) => void; voir: (a: Endroit) => void },
   ) {
     el.innerHTML = `
@@ -112,7 +113,7 @@ export class PanneauAeroport {
 
   /** Prochaines arrivées, pour l'accueil. */
   prochaines(a: Endroit, visuels: Iterable<Visuel>, maintenant: number): Arrivee[] {
-    const { arrivees } = trier(a, visuels, this.pistes, (r, f) => this.trajets.demander(r, f), this.journal, maintenant);
+    const { arrivees } = trier(a, visuels, this.pistes, (r, f) => this.trajets.demander({ ...r, decolle: this.decolles.get(r.hex) }, f), this.journal, maintenant);
     return arrivees.filter((l) => !l.vol.atterri).map((l) => ({ hex: l.v.avion.hex, heure: heureArrivee(l, maintenant), nom: nom(l), de: de(l.trajet) }));
   }
 
@@ -133,7 +134,7 @@ export class PanneauAeroport {
     q('.retards').hidden = !r;
     ecrire(q('.retards'), r);
 
-    const g = trier(a, visuels, this.pistes, (x, f) => this.trajets.demander(x, f), this.journal, maintenant);
+    const g = trier(a, visuels, this.pistes, (x, f) => this.trajets.demander({ ...x, decolle: this.decolles.get(x.hex) }, f), this.journal, maintenant);
     const pistes = seuils
       .map((s) => ({ s, n: this.pistes.utilisee(s, maintenant) }))
       .sort((x, y) => y.n - x.n || x.s.nom.localeCompare(y.s.nom));

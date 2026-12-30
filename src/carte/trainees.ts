@@ -96,9 +96,11 @@ export class Trainees {
     }
     if (this.futur || maintenant < this.prochain) return;
     this.prochain = maintenant + 2000;
-    for (const t of this.traces.values()) {
-      let vieux = Math.max(0, t.pos.length - POINTS_MAX);
-      while (vieux < t.pos.length - 1 && maintenant - t.quand[vieux] > LONG_MAX) vieux++;
+    for (const [id, t] of this.traces) {
+      // Celle de l'avion choisi prolonge son chemin depuis le décollage : elle reste entière.
+      const garde = id === this.choisi;
+      let vieux = Math.max(0, t.pos.length - (garde ? 4 : 1) * POINTS_MAX);
+      while (!garde && vieux < t.pos.length - 1 && maintenant - t.quand[vieux] > LONG_MAX) vieux++;
       if (!vieux) continue;
       for (const l of [t.pos, t.alt, t.quand]) l.splice(0, vieux);
       t.fixes = Math.max(0, t.fixes - vieux);
@@ -112,11 +114,13 @@ export class Trainees {
     for (const [id, t] of this.traces) {
       const n = t.pos.length;
       if (n < 2 || t.opacite < 0.05) continue;
-      const longueur = id === this.choisi ? LONG_MAX : LONG_AUTRES;
+      const entier = id === this.choisi;
+      const longueur = entier ? Infinity : LONG_AUTRES;
       const debut = Math.max(0, t.quand.findIndex((q) => maintenant - q < longueur));
       const positions = t.pos.slice(debut);
       if (positions.length < 2) continue;
       const colors = positions.map((_, k) => {
+        if (entier) return couleur(t.alt[debut + k]).withAlpha(0.95 * t.opacite);
         // Selon l'âge du point, et non la longueur de la trace : sinon toute la ligne changerait de teinte aux 2 secondes.
         const age = 1 - (maintenant - t.quand[debut + k]) / longueur;
         const bout = Math.min(1, k / 3);
@@ -144,6 +148,12 @@ export class Trainees {
         allowPicking: false,
       }),
     ) as Primitive;
+  }
+
+  /** Début de la traînée en direct d'un avion. */
+  debut(id: number): { quand: number; position: Cartesian3 } | null {
+    const t = this.traces.get(id);
+    return t ? { quand: t.quand[0], position: t.pos[0] } : null;
   }
 
   rafraichir(): void {

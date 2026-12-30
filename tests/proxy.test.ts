@@ -70,6 +70,17 @@ describe('proxy Supabase', () => {
     expect([b.appels.length, b.secondes.length]).toEqual([5, 1]);
     muet.mockRestore();
   });
+  it('met les deux réseaux à la même heure : l’avion n’avance ni ne recule en changeant de source', () => {
+    const T = 1_800_000_000_000;
+    // Le deuxième réseau date ses positions 1 s trop tard ou trop tôt.
+    for (const faux of [-1, 0, 1.2]) {
+      const avion = (n: number, quand: number) => ({ hex: `a${n}`, lat: 45 + n / 10 + (quand * 200) / 111_195, lon: -73, gs: 200 / 0.5144, track: 0 });
+      const a = Array.from({ length: 20 }, (_, n) => ({ ...avion(n, -5), seen_pos: 5 }));
+      const b = Array.from({ length: 20 }, (_, n) => ({ ...avion(n, -1), seen_pos: 1 - faux }));
+      const l = fusionner({ now: T, ac: a }, { now: T, ac: b });
+      for (const x of l.ac) expect(x.seen_pos).toBeCloseTo(1, 1);
+    }
+  });
   it('comprend les deux unités d’heure', () => {
     const l = fusionner({ now: 1_800_000_000, ac: [] }, { now: 1_800_000_000_500, ac: [{ hex: 'a', seen_pos: 2 }] });
     expect(l).toEqual({ now: 1_800_000_000_000, ac: [{ hex: 'a', seen_pos: 1.5 }] });

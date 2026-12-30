@@ -22,6 +22,12 @@ const RECUL = 7_000;
 const TROU_MAX = 25_000;
 const CONSERVE = 60_000;
 const TAU_CORRECTION = 1_500;
+/** Une grosse correction se fait plus lentement : au plus cette part de la vitesse, donc l'avion ne recule jamais. */
+const PART_CORRECTION = 0.35;
+/** Une position plus vieille que ce que dit son heure, d'au moins ce temps (s), est remise à sa vraie place. */
+const RETARD_POINT = 0.8;
+/** Retard ajouté aux avions mal captés : on attend le point suivant au lieu d'inventer la suite. */
+const EXTRA_MAX = 11_000;
 
 interface Point {
   t: number;
@@ -84,7 +90,12 @@ export class Trajectoire {
   private points: Point[] = [];
   private suspect: Releve | null = null;
   /** Écart entre l'ancienne et la nouvelle courbe, absorbé petit à petit. */
-  private corr = { x: 0, y: 0, z: 0, t: 0 };
+  private corr = { x: 0, y: 0, z: 0, t: 0, tau: TAU_CORRECTION };
+  private refus = 0;
+  /** Retard propre à cet avion, en ms, et celui qu'il lui faudrait. */
+  private extra = 0;
+  private extraVoulu = 0;
+  private vuA = -Infinity;
 
   get dernier(): Releve | null {
     return this.points.at(-1)?.releve ?? null;
@@ -136,21 +147,45 @@ export class Trajectoire {
     this.suspect = null;
     if (n.t - p.t > TROU_MAX && d > 300) return 'rupture';
 
+    if (!this.recaler(p, n, dt)) return 'ignore';
     if (!n.sol && !p.sol && dt < 10) this.lisser(p, n, dt);
 
+    const ici = tRendu - this.extra;
     const avant = this.etat(tRendu);
     this.points.push(n);
-    while (this.points.length > 2 && this.points[1].t < tRendu - CONSERVE) this.points.shift();
-    const apres = avant && this.brut(tRendu);
+    while (this.points.length > 2 && this.points[1].t < ici - CONSERVE) this.points.shift();
+    const apres = avant && this.brut(ici);
     if (avant && apres) {
-      this.corr = {
-        x: ecart(apres.lon, avant.lon) * mLon(apres.lat),
-        y: (avant.lat - apres.lat) * M_PAR_DEG,
-        z: avant.sol < 1 && apres.sol < 1 ? avant.alt - apres.alt : 0,
-        t: tRendu,
-      };
+      const x = ecart(apres.lon, avant.lon) * mLon(apres.lat);
+      const y = (avant.lat - apres.lat) * M_PAR_DEG;
+      const tau = Math.min(20, Math.hypot(x, y) / Math.max(1.5, apres.vitesse * PART_CORRECTION)) * 1000;
+      this.corr = { x, y, z: avant.sol < 1 && apres.sol < 1 ? avant.alt - apres.alt : 0, t: tRendu, tau: Math.max(TAU_CORRECTION, tau) };
     }
+    // Le point est arrivé après le moment où il fallait l'afficher : cet avion a besoin de plus de retard.
+    const manque = tRendu - p.t;
+    this.extraVoulu = borner(Math.max(manque > 0 ? manque + 700 : 0, this.extraVoulu - 250), 0, EXTRA_MAX);
     return 'ajoute';
+  }
+
+  /**
+   * Les réseaux d'antennes datent parfois une vieille position d'une heure trop récente : l'avion semble reculer.
+   * Sa vitesse dit où il devait être ; on corrige l'heure du point. Faux : le point n'apporte rien.
+   */
+  private recaler(p: Point, n: Point, dt: number): boolean {
+    const v = (p.v + n.v) / 2;
+    if (v < 25 || dt > 15 || Math.abs(ecart(p.route, n.route)) > 40) return true;
+    const x = ecart(p.lon, n.lon) * mLon(n.lat);
+    const y = (n.lat - p.lat) * M_PAR_DEG;
+    const route = melangerAngles(p.route, n.route, 0.5) * RAD;
+    const retard = dt - (x * Math.sin(route) + y * Math.cos(route)) / v;
+    if (retard < RETARD_POINT || this.refus >= 4) {
+      this.refus = 0;
+      return true;
+    }
+    n.t -= retard * 1000;
+    if (n.t - p.t >= 200) return true;
+    this.refus++;
+    return false;
   }
 
   /** Mélange la mesure et la prévision : enlève le petit tremblement des données. */
@@ -172,9 +207,13 @@ export class Trajectoire {
 
   /** État à afficher à l'instant `t`, corrections comprises. */
   etat(t: number): Etat | null {
-    const e = this.brut(t);
+    // Le retard change en douceur : l'avion va au plus 20 % moins vite pendant qu'il s'installe.
+    const ms = borner(t - this.vuA, 0, 500);
+    if (this.vuA > -Infinity) this.extra += borner(this.extraVoulu - this.extra, -0.06 * ms, 0.2 * ms);
+    this.vuA = Math.max(this.vuA, t);
+    const e = this.brut(t - this.extra);
     if (!e) return null;
-    const k = Math.exp(-Math.max(0, t - this.corr.t) / TAU_CORRECTION);
+    const k = Math.exp(-Math.max(0, t - this.corr.t) / this.corr.tau);
     if (k > 0.001) {
       e.lat += (this.corr.y * k) / M_PAR_DEG;
       e.lon += (this.corr.x * k) / mLon(e.lat);

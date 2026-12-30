@@ -4,8 +4,8 @@ import {
 } from 'cesium';
 import { type Aeroport, distanceSphere } from '../donnees/infos';
 import { RAD, borner, ecart, normaliser } from '../mouvement/angles';
-import { type Pas, rayonVirage, rejoindre, relier } from '../mouvement/chemins';
-import { type Approche, PENTE, TOUCHER, surAxe } from '../mouvement/pistes';
+import { type Pas, rayonReel, rayonVirage, rejoindre, relier } from '../mouvement/chemins';
+import { type Approche, PENTE, TOUCHER, relatif, surAxe } from '../mouvement/pistes';
 import type { Visuel } from './avions';
 
 /** Au-delà de cet écart avec le tracé, l'avion a vraiment changé de route : on en trace un nouveau. */
@@ -24,12 +24,42 @@ const PROCHES = 24;
 
 interface Trace {
   cle: string;
-  /** Du départ du tracé jusqu'à l'arrivée. Ne bouge jamais. */
+  lieux: { lat: number; lon: number }[];
+  /** Altitude de la piste d'arrivée. */
+  sol: number;
+  /** Du départ du tracé jusqu'à l'arrivée. Seule leur hauteur change, pendant la montée. */
   points: Cartesian3[];
+  /** Hauteur de l'avion et croisière prévue quand les points ont été placés. */
+  profil: [number, number];
   /** Distance à voler jusqu'à l'arrivée, à chaque point. */
   restes: number[];
   /** Bout du tracé déjà passé. */
   ici: number;
+}
+
+/** Un avion de ligne atteint les deux tiers de la montée qui lui reste après cette distance, en mètres. */
+const MONTEE = 90_000;
+/** Altitude de croisière habituelle pour cette distance, en mètres. */
+export const croisiere = (reste: number) => borner(reste * 0.03, 1_500, 11_000);
+
+/** Hauteur prévue à `r` mètres de l'arrivée, pour un avion à `h` mètres qui en est à `reste` et vise la croisière `c`. */
+export function profil(r: number, reste: number, h: number, c: number, sol: number): number {
+  const monte = h + (c - h) * (1 - Math.exp(-Math.max(0, reste - r) / MONTEE));
+  // Descente régulière, puis la vraie pente de 3° en finale.
+  const debut = Math.min(DESCENTE, reste);
+  const descente = sol + (Math.max(h, monte) - sol) * Math.min(1, r / Math.max(1, debut));
+  // Un vol court redescend avant d'être arrivé en croisière.
+  const arrivee = c > h ? sol + r * PENTE : Infinity;
+  return Math.min(c > h ? monte : descente, arrivee, Math.max(descente, sol + Math.min(r, FINALE) * PENTE));
+}
+
+/** Vrai si l'avion est au sol à destination, ou sur le point de toucher : plus aucune route à montrer. */
+export function pose(e: { lat: number; lon: number; alt: number; sol: number; vz: number }, arrivee: { lat: number; lon: number }, piste: Approche | null): boolean {
+  if (Math.hypot((e.lat - arrivee.lat) * M, ecart(e.lon, arrivee.lon) * M * Math.cos(e.lat * RAD)) > 8_000) return false;
+  if (e.sol > 0.5) return true;
+  if (!piste || e.vz > 2) return false;
+  const { avant, cote } = relatif(piste, e.lat, e.lon);
+  return e.alt - piste.alt < 40 || (avant > 0 && Math.abs(cote) < 200 && e.alt - piste.alt < 150);
 }
 
 /**
@@ -42,6 +72,11 @@ export class Route {
   private nom: Label;
   private trace: Trace | null = null;
   private cap = 0;
+  /** Virage en cours, en degrés par seconde. */
+  private w = 0;
+  /** Dernier nouveau tracé, et depuis quand l'avion contredit celui-ci. */
+  private traceA = 0;
+  private desaccord = 0;
   private cle = '';
   private g = new EllipsoidGeodesic();
   private avant = 0;
@@ -67,8 +102,7 @@ export class Route {
 
   avancer(v: Visuel | null, arrivee: Aeroport | null, piste: Approche | null, maintenant: number, cache = false): void {
     const e = v?.avion.etat;
-    // Au sol, il n'y a plus de route à montrer : seulement la destination, avant le départ.
-    const arrive = Boolean(e && arrivee && e.sol > 0.5 && Math.hypot((e.lat - arrivee.lat) * M, ecart(e.lon, arrivee.lon) * M * Math.cos(e.lat * RAD)) < 8_000);
+    const arrive = Boolean(e && arrivee && pose(e, arrivee, piste));
     const connue = Boolean(e && arrivee && !arrive);
     this.ligne.show = !cache && Boolean(e && (connue || (!arrivee && e.sol === 0)));
     this.point.show = this.nom.show = connue && !cache;
@@ -81,12 +115,32 @@ export class Route {
     this.avant = maintenant;
     const cle = `${v.avion.id}/${arrivee?.code}/${piste?.nom ?? ''}`;
     const route = e.sol > 0.5 ? v.cap : e.route;
-    // Le cap reçu tremble un peu à chaque relevé : on suit sa moyenne.
-    this.cap = cle === this.cle ? normaliser(this.cap + ecart(this.cap, route) * (1 - Math.exp(-dt / 2.5))) : route;
+    // Virage : l'inclinaison de l'avion le montre en premier, avant même que sa route change.
+    const penche = e.sol > 0.5 || e.vitesse < 40 ? 0 : (9.81 * Math.tan(borner(e.roulis, -40, 40) * RAD)) / e.vitesse / RAD;
+    this.w = cle === this.cle ? this.w + (penche - this.w) * (1 - Math.exp(-dt / 1.2)) : penche;
+    // Le cap reçu tremble un peu à chaque relevé : on suit sa moyenne, mais de près pendant un virage.
+    this.cap = cle === this.cle ? normaliser(this.cap + ecart(this.cap, route) * (1 - Math.exp(-dt / (Math.abs(this.w) > 0.4 ? 0.5 : 2.5)))) : route;
     this.cle = cle;
-    if (!arrivee) {
-      const d = e.vitesse * MINUTES * 60;
-      this.ligne.positions = [Cartesian3.clone(v.position), this.devant(e.lat, e.lon, v.hauteur, d)];
+    // Tout près sans connaître la piste : tout droit, plutôt que vers le milieu de l'aéroport.
+    if (!arrivee || (!piste && this.distance(e, arrivee) < 40_000)) {
+      this.trace = null;
+      // Il garde sa pente, qui diminue peu à peu. Plusieurs points : une seule longue corde passerait sous la courbure de la Terre.
+      const t = MINUTES * 60;
+      const bas = this.scene.globe.getHeight(Cartographic.fromDegrees(e.lon, e.lat)) ?? 0;
+      // Un virage en cours continue une douzaine de secondes, puis l'avion se redresse.
+      const tourne = Math.abs(this.w) > 0.4 ? borner(this.w * 12, -80, 80) : 0;
+      const instants = [...(tourne ? [0, 3, 6, 9, 12, 15, 18, 21] : [0]), ...Array.from({ length: 12 }, (_, i) => ((i + 1) / 12) * t)];
+      const cos = Math.cos(e.lat * RAD);
+      let [x, y, avant] = [0, 0, 0];
+      this.ligne.positions = instants.map((s) => {
+        const milieu = (s + avant) / 2;
+        const c = (this.cap + tourne * (tourne ? 1 - Math.max(0, 1 - milieu / 24) ** 2 : 0)) * RAD;
+        x += e.vitesse * (s - avant) * Math.sin(c);
+        y += e.vitesse * (s - avant) * Math.cos(c);
+        avant = s;
+        const h = v.hauteur + this.vz * 150 * (1 - Math.exp(-s / 150));
+        return s ? Cartesian3.fromDegrees(e.lon + x / (M * cos), e.lat + y / M, borner(h, Math.min(v.hauteur, bas + 60), 13_500)) : Cartesian3.clone(v.position);
+      });
       return;
     }
     if (this.trace?.cle !== cle) this.tracer(cle, v, e, arrivee, piste);
@@ -96,7 +150,18 @@ export class Route {
       this.tracer(cle, v, e, arrivee, piste);
       reste = this.progresser(v.position);
     }
+    // L'avion tourne d'un autre bord que le tracé, ou ne tourne pas quand il le devrait : c'est l'avion qui a raison.
+    if (e.sol < 0.5) {
+      const faux = ecart(this.cap, this.capTrace(reste - e.vitesse * 4));
+      const contraire = Math.abs(this.w) > 0.4 && Math.abs(faux) > 4 && faux * this.w < 0;
+      this.desaccord = contraire || Math.abs(faux) > 20 ? this.desaccord + dt : 0;
+      if (this.desaccord > 0.7 && maintenant - this.traceA > 1_000) {
+        this.tracer(cle, v, e, arrivee, piste);
+        reste = this.progresser(v.position);
+      }
+    }
     this.reste = reste;
+    this.placerHauteurs(v.hauteur, reste, dt);
     const { points, restes } = this.trace!;
     const bout = points[points.length - 1];
     this.point.position = bout;
@@ -109,7 +174,9 @@ export class Route {
     const but = this.surTrace(reste - saut);
     const apres = this.surTrace(Math.max(0, reste - saut * 1.1));
     const avantBut = this.surTrace(reste - saut * 0.9);
-    const depart = Cartesian3.subtract(this.devant(e.lat, e.lon, v.hauteur, saut), v.position, new Cartesian3());
+    // Au départ de la courbe, la vraie pente de l'avion.
+    const pente = e.vitesse > 30 ? borner(this.vz / e.vitesse, -0.15, 0.25) : 0;
+    const depart = Cartesian3.subtract(this.devant(e.lat, e.lon, v.hauteur + pente * saut, saut), v.position, new Cartesian3());
     const fin = Cartesian3.multiplyByScalar(Cartesian3.subtract(apres, avantBut, new Cartesian3()), 5, new Cartesian3());
     const courbe = Array.from({ length: PROCHES }, (_, i) => {
       const k = i / (PROCHES - 1);
@@ -122,6 +189,25 @@ export class Route {
   }
 
   private s = new Cartesian3();
+  /** Montée de l'avion, lissée sur 3 secondes. */
+  private vz = 0;
+  /** 1 = en montée vers la croisière, 0 = déjà en croisière ou en descente. */
+  private monte = 0;
+
+  /** Replace les points à leur hauteur quand l'avion a assez monté ou descendu. */
+  private placerHauteurs(h: number, reste: number, dt: number): void {
+    const t = this.trace!;
+    // Bas et encore loin de l'arrivée, il va monter : au sol avant le départ, ou en palier après le décollage.
+    const but = this.vz > 1.5 || (this.vz > -1 && h < croisiere(reste) * 0.5) ? 1 : this.vz < 0.5 ? 0 : Math.round(this.monte);
+    this.monte = Number.isNaN(t.profil[0]) ? but : this.monte + (but - this.monte) * (1 - Math.exp(-dt / 2));
+    const c = h + Math.max(0, croisiere(reste) - h) * this.monte;
+    if (Math.abs(h - t.profil[0]) < 4 && Math.abs(c - t.profil[1]) < 10) return;
+    t.profil = [h, c];
+    for (let i = t.ici; i < t.points.length; i++) {
+      const { lat, lon } = t.lieux[i];
+      Cartesian3.fromDegrees(lon, lat, profil(t.restes[i], reste, h, c, t.sol), undefined, t.points[i]);
+    }
+  }
 
   private devant(lat: number, lon: number, hauteur: number, d: number): Cartesian3 {
     const c = this.cap * RAD;
@@ -151,6 +237,15 @@ export class Route {
     return ici;
   }
 
+  /** Direction du tracé à cette distance de l'arrivée, en degrés. */
+  private capTrace(reste: number): number {
+    const { lieux, restes } = this.trace!;
+    let i = restes.findIndex((r) => r < reste);
+    if (i < 1) i = i < 0 ? lieux.length - 1 : 1;
+    const [a, b] = [lieux[i - 1], lieux[i]];
+    return normaliser(Math.atan2(ecart(a.lon, b.lon) * Math.cos(a.lat * RAD), b.lat - a.lat) / RAD);
+  }
+
   /** Point du tracé situé à cette distance de l'arrivée. */
   private surTrace(reste: number): Cartesian3 {
     const { points, restes } = this.trace!;
@@ -176,13 +271,15 @@ export class Route {
       for (const p of pas) lieux.push({ lat: centre.lat + p.y / M, lon: centre.lon + p.x / (M * Math.cos(centre.lat * RAD)) });
     };
     const plan = (centre: { lat: number; lon: number }, l: { lat: number; lon: number }) => ({ x: ecart(centre.lon, l.lon) * M * Math.cos(centre.lat * RAD), y: (l.lat - centre.lat) * M });
-    const rayon = rayonVirage(Math.max(70, e.vitesse));
+    const w = e.sol > 0.5 ? 0 : this.w;
+    const sens = Math.abs(w) > 0.4 ? Math.sign(w) : 0;
+    const rayon = rayonReel(Math.max(70, e.vitesse), w);
     const cap = e.sol > 0.5 ? null : this.cap;
     const total = this.distance(e, but);
     const entree = piste ? surAxe(piste, -FINALE) : but;
-    const arriver = (de: Pas) => {
+    const arriver = (de: Pas, bord = 0) => {
       // Repère centré sur le but, en mètres.
-      if (!piste) return ajouter(but, rejoindre(de, { x: 0, y: 0 }, rayonVirage(110), 400));
+      if (!piste) return ajouter(but, rejoindre(de, { x: 0, y: 0 }, rayonVirage(110), 400, bord));
       const f = { ...plan(but, entree), cap: piste.cap };
       const avant = -(de.x * Math.sin(piste.cap * RAD) + de.y * Math.cos(piste.cap * RAD));
       const cote = Math.abs(de.x * Math.cos(piste.cap * RAD) - de.y * Math.sin(piste.cap * RAD));
@@ -191,11 +288,11 @@ export class Route {
       // Déjà plus près que l'entrée normale : il rejoint l'axe plus court.
       const pres = avant > 5_000 && avant < FINALE + 6_000 ? Math.max(4_500, avant - 6_000) : FINALE;
       const g = pres === FINALE ? f : { ...plan(but, surAxe(piste, -pres)), cap: piste.cap };
-      const circuit = relier(de, g, rayonVirage(Math.min(110, Math.max(75, e.vitesse))), 400);
+      const circuit = relier(de, g, rayonVirage(Math.min(110, Math.max(75, e.vitesse))), 400, bord);
       ajouter(but, [...circuit, ...rejoindre(circuit[circuit.length - 1], { x: 0, y: 0 }, rayonVirage(75), 400).slice(1)]);
     };
 
-    if (total < ARRIVEE + 25_000 && cap !== null) arriver({ ...plan(but, e), cap });
+    if (total < ARRIVEE + 25_000 && cap !== null) arriver({ ...plan(but, e), cap }, sens);
     else {
       // Loin : virage vers la destination, puis le plus court chemin sur la Terre.
       this.g.setEndPoints(Cartographic.fromDegrees(e.lon, e.lat), Cartographic.fromDegrees(entree.lon, entree.lat));
@@ -205,7 +302,7 @@ export class Route {
         return { lat: c.latitude / RAD, lon: c.longitude / RAD };
       };
       const debut = Math.min(d * 0.3, 60_000);
-      if (cap !== null) ajouter(e, rejoindre({ x: 0, y: 0, cap }, plan(e, point(debut)), rayon, 1_500));
+      if (cap !== null) ajouter(e, rejoindre({ x: 0, y: 0, cap }, plan(e, point(debut)), rayon, 1_500, sens));
       else lieux.push({ lat: e.lat, lon: e.lon });
       const stop = Math.max(debut, d - ARRIVEE);
       const n = Math.max(2, Math.ceil((stop - debut) / 25_000));
@@ -217,15 +314,10 @@ export class Route {
     const restes = [0];
     for (let i = lieux.length - 2; i >= 0; i--) restes.unshift(restes[0] + this.distance(lieux[i], lieux[i + 1]));
     const sol = (this.scene.globe.getHeight(Cartographic.fromDegrees(but.lon, but.lat)) ?? piste?.alt ?? 0) + 5;
-    const long = restes[0];
-    const debut = Math.min(DESCENTE, long);
-    const points = lieux.map((l, i) => {
-      const r = restes[i];
-      // Descente régulière, puis la vraie pente de 3° en finale.
-      const h = Math.min(v.hauteur, Math.max(sol + (v.hauteur - sol) * Math.min(1, r / debut), sol + Math.min(r, FINALE) * PENTE));
-      return Cartesian3.fromDegrees(l.lon, l.lat, h);
-    });
-    this.trace = { cle, points, restes, ici: 0 };
+    const points = lieux.map((l) => Cartesian3.fromDegrees(l.lon, l.lat, v.hauteur));
+    this.traceA = this.avant;
+    this.desaccord = 0;
+    this.trace = { cle, lieux, sol, points, restes, ici: 0, profil: [NaN, NaN] };
   }
 
   private distance(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {

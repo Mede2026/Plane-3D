@@ -60,6 +60,8 @@ export class Phases {
   private vientDuVol = false;
   private depuisContact = 0;
   private enMarche = 0;
+  /** Secondes passées à moins de 2 m du sol sans monter : l'avion est posé, même s'il se dit encore en vol. */
+  auRas = 0;
   private essaiFait = false;
   /** L'avion a fini de freiner après son atterrissage. */
   private ralenti = false;
@@ -114,7 +116,9 @@ export class Phases {
       volets = this.voletsArrivee = Math.max(etape, this.voletsArrivee);
     }
 
-    const arrondi = auSol || !descend ? 0 : borner((14 - s.hauteur) / 11, 0, 1);
+    // Roues au ras du sol sans que l'avion l'annonce : le nez redescend quand même.
+    this.auRas = !auSol && s.hauteur < 2 && !monte ? this.auRas + dt : 0;
+    const arrondi = auSol || !descend || this.auRas > 1 ? 0 : borner((14 - s.hauteur) / 11, 0, 1);
     const portance = auSol ? borner(s.vitesse / 78, 0, 1) ** 2 : 1;
     const allume = auSol ? c.moteurs !== 'arret' && s.vitesse > 1 && (s.nuit > 0.3 || s.vitesse > 20) : s.hauteur < 3000;
 
@@ -128,7 +132,7 @@ export class Phases {
     regler('inverseurs', freine && this.depuisContact > 0.8 ? 1 : 0, 1.5);
     regler('suspension', auSol ? 1 : 0, 1.5);
     regler('flexion', portance, 2);
-    regler('arrondi', arrondi, arrondi < c.arrondi ? 4 : 2.5);
+    regler('arrondi', arrondi, arrondi < c.arrondi ? 3 : 2.5);
     regler('repli', auSol && s.vitesse < 18 ? 1 : 0, 6);
     regler('portes', s.escale ? 1 : 0, 3.5);
     c.phares = allume ? 1 : 0;

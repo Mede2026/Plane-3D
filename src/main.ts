@@ -7,7 +7,8 @@ import { BoundingSphere, type Cartesian2, Cartesian3, Cartographic, HeadingPitch
 import { RAYON_NM, centreZone } from '../supabase/functions/avions/logique';
 import { INTERVALLE_CALME_MS, INTERVALLE_MS, ZONE } from './config';
 import { CoucheAvions } from './carte/avions';
-import { MOBILE, allerA, creerCarte, recentrer, regarde, surveillerQualite } from './carte/carte';
+import { CheminVu } from './carte/chemin';
+import { DROIT, MOBILE, allerA, creerCarte, recentrer, regarde, surveillerQualite } from './carte/carte';
 import { chargerGeoide } from './carte/geoide';
 import { Decor } from './carte/decor';
 import { Eclairage } from './carte/eclairage';
@@ -69,7 +70,12 @@ async function lancer(): Promise<void> {
   const pistes = new Pistes();
   flotte.pistes = pistes;
   const journal = new Journal();
-  pistes.charger().catch((e) => console.warn('Pistes illisibles', e));
+  // Sans les pistes, aucune arrivée n'est bien dessinée : on réessaie jusqu'à les avoir.
+  const chargerPistes = (attente = 3000): void => void pistes.charger().catch((e) => {
+    console.warn('Pistes illisibles', e);
+    setTimeout(() => chargerPistes(Math.min(60_000, attente * 2)), attente);
+  });
+  chargerPistes();
   const couche = new CoucheAvions(scene, flotte);
   const poursuite = new Poursuite(scene);
   const gestes = new Gestes(carte, poursuite);
@@ -93,6 +99,7 @@ async function lancer(): Promise<void> {
   let moi: { lat: number; lon: number } | null = null;
   let piste: Approche | null = null;
   let prochainePiste = 0;
+  let pisteDe: string | undefined;
 
   // Sélection et suivi
   let perduDepuis = 0;
@@ -135,6 +142,7 @@ async function lancer(): Promise<void> {
     poursuite.arreter();
     fiche.suivi(false);
     couche.choisi = hex;
+    montrerChemin(hex);
     couche.trainees.rafraichir();
     perduDepuis = 0;
     piste = null;
@@ -191,11 +199,11 @@ async function lancer(): Promise<void> {
     panneaux();
   };
   const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre, trajet: () => voirTrajet(), hublot: ouvrirHublot });
-  const aeroport = new PanneauAeroport($('aeroport'), pistes, journal, {
+  const aeroport = new PanneauAeroport($('aeroport'), pistes, journal, flotte.decolles, {
     fermer: () => montrerAeroport(null),
     choisir: (hex) => allerVers(hex),
     voir: (a) => scene.camera.flyToBoundingSphere(new BoundingSphere(Cartesian3.fromDegrees(a.lon, a.lat, pistes.autour(a.lat, a.lon, 6_000)[0]?.alt ?? 0), 1), {
-      duration: 2, offset: new HeadingPitchRange(CMath.toRadians(20), CMath.toRadians(-38), 5_500),
+      duration: 2, offset: new HeadingPitchRange(0, DROIT, 7_000),
     }),
   });
   const endroit = new PanneauEndroit($('endroit'), dangers, (lat, lon) => {
@@ -206,6 +214,18 @@ async function lancer(): Promise<void> {
     meteo: (p) => montrerEndroit(p.lat, p.lon, Cartesian3.fromDegrees(p.lon, p.lat, scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat)) ?? 0)),
   });
   const route = new Route(scene);
+  const chemin = new CheminVu(scene);
+  /** Dessine tout ce que l'avion a déjà volé, jusqu'au début de sa traînée en direct. */
+  const montrerChemin = (hex: string | null) => {
+    const v = couche.trouver(hex);
+    const r = v?.avion.etat?.releve;
+    void chemin.choisir(demo ? null : hex, v && r?.altPressionM != null ? v.hauteur - r.altPressionM : 0, () => {
+      const ici = couche.trouver(hex);
+      const d = ici && couche.trainees.debut(ici.avion.id);
+      const rendu = flotte.horloge.rendu();
+      return d && rendu !== null ? { t: rendu - (performance.now() - d.quand), position: d.position } : null;
+    });
+  };
 
   const reperes = new Reperes(scene);
   const allerVers = (hex: string) => {
@@ -226,7 +246,7 @@ async function lancer(): Promise<void> {
     const centre = Matrix4.multiplyByPoint(repere, new Cartesian3(etroit ? 0 : -0.45 * r, etroit ? -1.3 * r : 0, 0), new Cartesian3());
     scene.camera.flyToBoundingSphere(new BoundingSphere(centre, 1), {
       duration: 1.6,
-      offset: new HeadingPitchRange(0, CMath.toRadians(r > 400_000 ? -75 : -55), r * (etroit ? 6 : 3.6)),
+      offset: new HeadingPitchRange(0, DROIT, r * (etroit ? 6 : 3.6)),
     });
   };
   // Montre ensemble le photographe et son prochain avion, à côté du panneau.
@@ -280,7 +300,7 @@ async function lancer(): Promise<void> {
       poursuite.arreter();
       if (photo.prochain) return voirPassage();
       const sol = Cartesian3.fromDegrees(l.lon, l.lat, reperes.altitude(l));
-      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 1.6, offset: new HeadingPitchRange(0, CMath.toRadians(-48), 26_000) });
+      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 1.6, offset: new HeadingPitchRange(0, DROIT, 26_000) });
     },
   });
   $('btn-photo').onclick = () => montrerPhoto(Boolean($('photo').hidden));
@@ -390,7 +410,7 @@ async function lancer(): Promise<void> {
       poursuite.arreter();
       fiche.suivi(false);
       const sol = Cartesian3.fromDegrees(lon, lat, reperes.altitude(moi));
-      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 2.2, offset: new HeadingPitchRange(0, CMath.toRadians(-50), 14_000) });
+      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 2.2, offset: new HeadingPitchRange(0, DROIT, 14_000) });
     } catch (e) {
       if (numero === recherche) dire((e as Error).message, 10_000);
     } finally {
@@ -538,6 +558,7 @@ async function lancer(): Promise<void> {
     const cam = scene.camera.positionCartographic;
     const attendu = $('photo').hidden ? null : photo.prochain;
     couche.annonce = attendu?.releve.hex ?? null;
+    chemin.montrer(!hublot.actif);
     route.avancer(couche.choisi ? v : null, fiche.arrivee, piste, t, hublot.actif);
     couche.auHublot = hublot.actif;
     aeroports.avancer(regarde(carte), t, hublot.actif || (poursuite.hex !== null && cam.height < 20_000) || cam.height < 1_500);
@@ -578,11 +599,15 @@ async function lancer(): Promise<void> {
       if (v?.avion.etat) {
         const etat = v.avion.etat;
         const local = meteo.pres(etat.lat, etat.lon);
-        fiche.montrer({ etat, altM: v.altitude, hauteurSolM: v.hauteur - v.solM, passage, maintenant: flotte.horloge.reel(), pressionHpa: local?.pressionHpa ?? null, resteM: route.reste, vol: journal.de(etat.releve.hex) }, v);
+        fiche.montrer({ etat, altM: v.altitude, hauteurSolM: v.hauteur - v.solM, passage, maintenant: flotte.horloge.reel(), pressionHpa: local?.pressionHpa ?? null, resteM: route.reste, decolle: flotte.decolles.get(etat.releve.hex) ?? null, vol: journal.de(etat.releve.hex) }, v);
         fiche.hublot(hublot.possible(v));
-        if (t > prochainePiste) {
-          prochainePiste = t + 4000;
-          if (fiche.sansTrajet && !etat.estime) {
+        // Une destination qui vient d'arriver a sa piste tout de suite : la ligne ne vise jamais le milieu de l'aéroport.
+        if (t > prochainePiste || fiche.arrivee?.code !== pisteDe) {
+          prochainePiste = t + (piste ? 4000 : 1000);
+          const finale = etat.sol < 0.5 && etat.vz < -0.8 ? pistes.finale(etat.releve, etat.alt) : null;
+          const ici = finale && aeroports.proche(finale.lat, finale.lon);
+          if (ici) fiche.atterrir({ code: ici.code, ville: ici.nom, lat: ici.lat, lon: ici.lon });
+          else if (fiche.sansTrajet && !etat.estime) {
             // Le même calcul que pour la photo : vers quelle piste en service descend-il ?
             const but = prolongerChemin(etat.releve, { alt: etat.alt, virage: v.avion.traj.actuel.virage, pistes })?.piste;
             const a = but && aeroports.proche(but.lat, but.lon);
@@ -590,6 +615,7 @@ async function lancer(): Promise<void> {
             else if (etat.vz > 2) fiche.deviner(null);
           }
           const { arrivee } = fiche;
+          pisteDe = arrivee?.code;
           const vent = arrivee && meteo.pres(arrivee.lat, arrivee.lon);
           piste = arrivee && pistes.probable(arrivee, etat.releve, etat.alt, flotte.horloge.reel(), vent ? { de: vent.ventDe, kt: vent.ventKt } : null);
         }

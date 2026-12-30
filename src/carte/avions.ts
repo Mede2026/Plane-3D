@@ -262,7 +262,7 @@ export class CoucheAvions {
     const e = v.avion.etat!;
     const lisse = v.neuf ? 1 : 1 - Math.exp(-dt / 0.45);
     v.cap = normaliser(v.cap + ecart(v.cap, e.cap) * lisse);
-    v.tangage += (e.tangage - v.tangage) * lisse;
+    v.tangage += ((v.phases.auRas > 0.5 ? 0 : e.tangage) - v.tangage) * lisse;
     v.roulis += (e.roulis - v.roulis) * lisse;
 
     // Près du sol, on se cale sur le relief réellement affiché.

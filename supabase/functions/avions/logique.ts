@@ -1,5 +1,5 @@
 // Logique du proxy, séparée de Supabase pour pouvoir la tester.
-import { type Depart, type Troncon, aRetenir, joindre, lireTrace, resumer, urlTrace } from './traces.ts';
+import { type Depart, type Pas, aRetenir, chemin, joindre, lireTrace, resumer, urlTrace } from './traces.ts';
 import { URLS_ALERTES, lireAlertes, lireRapports, urlRapports } from './dangers.ts';
 
 /** Rayon de chaque demande, le maximum permis par adsb.fi. */
@@ -110,18 +110,46 @@ export const FLYITALY = 'https://api.flyitalyadsb.com';
 interface Lot { now: number; ac: Objet[] }
 const enMs = (t: number) => (t < 1e11 ? t * 1000 : t);
 
+const RADIAN = Math.PI / 180;
+/**
+ * Écart entre les heures des deux réseaux, en secondes. Chacun date ses positions à sa façon : sans correction,
+ * un avion avance ou recule de 200 m quand sa source change. Les avions vus par les deux le mesurent :
+ * la distance entre les deux positions, divisée par la vitesse, donne le vrai temps entre elles.
+ */
+export function decalage(a: Lot, b: Lot): number {
+  const par = new Map(a.ac.map((x) => [x.hex, x]));
+  const retard = (enMs(a.now) - enMs(b.now)) / 1000;
+  const ecarts: number[] = [];
+  for (const y of b.ac) {
+    const x = par.get(y.hex);
+    const n = [x?.lat, x?.lon, x?.gs, x?.track, x?.seen_pos, y.lat, y.lon, y.gs, y.track, y.seen_pos];
+    if (!n.every((v): v is number => typeof v === 'number')) continue;
+    const [la, lo, v, c, ageA, lb, lob, vb, cb, ageB] = n;
+    const vire = Math.abs(((cb - c + 540) % 360) - 180);
+    if (v < 150 || vb < 150 || vire > 3 || ageA > 10 || ageB > 20) continue;
+    const est = (((lob - lo + 540) % 360) - 180) * 111_195 * Math.cos(la * RADIAN);
+    const nord = (lb - la) * 111_195;
+    const vrai = (est * Math.sin(c * RADIAN) + nord * Math.cos(c * RADIAN)) / (((v + vb) / 2) * 0.5144);
+    // Heure annoncée de `y` moins celle de `x`.
+    ecarts.push(vrai - (ageA - ageB - retard));
+  }
+  if (ecarts.length < 8) return 0;
+  const m = ecarts.sort((p, q) => p - q)[ecarts.length >> 1];
+  return Math.abs(m) < 5 ? m : 0;
+}
+
 /**
  * Ajoute les avions de la deuxième source. Pour un avion vu par les deux, la position la plus récente gagne :
  * chaque réseau a ses propres antennes, et l'un capte souvent un atterrissage que l'autre perd.
  */
 export function fusionner(a: Lot, b: Lot): Lot {
   const now = enMs(a.now);
-  const retard = (now - enMs(b.now)) / 1000;
+  const retard = (now - enMs(b.now)) / 1000 - decalage(a, b);
   const par = new Map(a.ac.map((x) => [x.hex, x]));
   for (const x of b.ac) {
     if (typeof x.seen_pos !== 'number' || typeof x.hex !== 'string') continue;
-    // Âge de la position ramené à l'heure de la première source. Un âge négatif ferait reculer l'avion ensuite.
-    const age = Math.round(Math.max(0, x.seen_pos + retard) * 1000) / 1000;
+    // Âge de la position ramené à l'heure de la première source. Il peut être un peu négatif : plus récent que son dernier lot.
+    const age = Math.round(Math.max(-4, x.seen_pos + retard) * 1000) / 1000;
     const vu = par.get(x.hex);
     if (vu && typeof vu.seen_pos === 'number' && vu.seen_pos <= age + 0.3) {
       if (x.trajet) par.set(x.hex, { ...vu, trajet: x.trajet });
@@ -226,8 +254,8 @@ const traces: number[] = [];
 
 const jourUtc = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** Vols d'aujourd'hui selon FlyItalyADSB, avec la veille si l'avion était déjà en vol à minuit (UTC). */
-async function vuParFlyitaly(hex: string, o: Outils): Promise<Troncon[] | null> {
+/** Trace d'aujourd'hui selon FlyItalyADSB, avec la veille si l'avion était déjà en vol à minuit (UTC). */
+async function traceFlyitaly(hex: string, o: Outils): Promise<unknown> {
   const lire = async (t: number) => {
     while (traces.length && Date.now() - traces[0] > 60_000) traces.shift();
     if (traces.length >= TRACES_MIN) throw new Error('Assez de traces pour cette minute');
@@ -239,22 +267,22 @@ async function vuParFlyitaly(hex: string, o: Outils): Promise<Troncon[] | null> 
   try {
     const jour = await lire(Date.now());
     const vols = lireTrace(jour);
-    if (!vols || vols.length !== 1 || vols[0].de || vols[0].a) return vols;
-    return lireTrace(joindre(await lire(Date.now() - 86_400_000), jour));
+    if (!vols || vols.length !== 1 || vols[0].de || vols[0].a) return jour;
+    return joindre(await lire(Date.now() - 86_400_000), jour);
   } catch (e) {
     console.warn(e);
     return null;
   }
 }
 
-async function vuParLol(hex: string, o: Outils): Promise<Troncon[] | null> {
+async function traceLol(hex: string, o: Outils): Promise<unknown> {
   if (Date.now() < tracesApres) return null;
   try {
     const rep = await o.appeler(urlTrace(hex));
     noterQuota(rep);
-    const vols = rep.status === 404 ? [] : rep.ok ? lireTrace(await rep.json()) : null;
-    if (!vols) throw new Error(`Trace ${hex} : ${rep.status}`);
-    return vols;
+    const c: unknown = rep.status === 404 ? { timestamp: 0, trace: [] } : rep.ok ? await rep.json() : null;
+    if (!lireTrace(c)) throw new Error(`Trace ${hex} : ${rep.status}`);
+    return c;
   } catch (e) {
     console.warn(e);
     return null;
@@ -262,41 +290,63 @@ async function vuParLol(hex: string, o: Outils): Promise<Troncon[] | null> {
 }
 
 const DEPARTS_MAX = 6;
+/** Le « 2 » écarte les départs gardés avant la correction du découpage des vols. */
+const cleDepart = (x: string) => `depart:2:${x}`;
 interface Copie extends Depart { ttl: number }
 
 /** Départs vus dans les traces. Un avion absent de la réponse n'a pas pu être lu : le site peut réessayer plus tard. */
 async function lireDeparts(q: string, o: Outils): Promise<Record<string, Depart> | null> {
   const demandes = [...new Set(q.split(','))];
   if (demandes.length > DEPARTS_MAX || !demandes.every((x) => /^[0-9a-f]{6}\.[A-Z\d]{0,8}$/.test(x))) return null;
-  const cles = demandes.flatMap((x) => [`depart:${x}`, `vol:${x.slice(7)}`]);
+  const cles = demandes.flatMap((x) => [cleDepart(x), `vol:${x.slice(7)}`]);
   const gardes = new Map((await o.lire(cles)).map((c) => [c.cle, c]));
   const nouveaux: Record<string, string> = {};
   const rendus = await Promise.all(demandes.map(async (x): Promise<[string, Depart] | null> => {
     const [hex, vol] = x.split('.');
-    const copie = gardes.get(`depart:${x}`);
+    const copie = gardes.get(cleDepart(x));
     const connu = gardes.get(`vol:${vol}`);
     const avant = connu ? (JSON.parse(connu.corps) as NonNullable<Depart['avant']>) : null;
     if (copie) {
       const { ttl, ...d } = JSON.parse(copie.corps) as Copie;
       if (copie.age_ms < ttl) return [x, { ...d, avant: d.avant ?? avant }];
     }
-    let vols = await vuParFlyitaly(hex, o);
+    let vols = lireTrace(await traceFlyitaly(hex, o));
     // Décollage non capté par le premier réseau : l'autre l'a peut-être vu.
     if (!vols?.at(-1)?.de) {
-      const autres = await vuParLol(hex, o);
+      const autres = lireTrace(await traceLol(hex, o));
       if (autres && (!vols || autres.at(-1)?.de)) vols = autres;
     }
     if (!vols) return null;
-    const d = resumer(vols, vol || null);
+    const d = resumer(vols, vol || null, Date.now() / 1000);
     // Le départ d'un vol de ligne ne change pas. Un petit avion se pose et repart souvent sous le même nom.
     const ligne = /^[A-Z]{3}\d/.test(vol);
-    const ttl = !d.de || d.a ? 600_000 : ligne ? 10 * 3_600_000 : 1_800_000;
-    nouveaux[`depart:${x}`] = JSON.stringify({ ...d, ttl } satisfies Copie);
+    const fin = vols.at(-1)?.dernier;
+    // Sûr seulement si la trace montre l'avion en plein vol en ce moment. Sinon, elle parle peut-être du vol d'avant.
+    const enVol = Boolean(fin && Date.now() / 1000 - fin.t < 600 && (fin.alt ?? 0) > 10_000);
+    const ttl = !d.de || d.a || !enVol ? 240_000 : ligne ? 10 * 3_600_000 : 1_800_000;
+    nouveaux[cleDepart(x)] = JSON.stringify({ ...d, ttl } satisfies Copie);
     for (const [cle, v] of Object.entries(aRetenir(vols))) nouveaux[cle] = JSON.stringify(v);
     return [x, { ...d, avant: d.avant ?? avant }];
   }));
   if (Object.keys(nouveaux).length) await o.retenir(nouveaux);
   return Object.fromEntries(rendus.filter((r) => r !== null));
+}
+
+/** Chemin parcouru par un avion depuis son décollage. `null` : aucun réseau ne répond. */
+async function lireChemin(hex: string, o: Outils): Promise<string | null> {
+  const cle = `trace:${hex}`;
+  const [copie] = await o.lire([cle]);
+  if (copie && copie.age_ms < 90_000) return copie.corps;
+  const debute = (l: Pas[] | null) => Boolean(l?.length && (l[0][4] ?? 0) < 5_000);
+  let l = chemin(await traceFlyitaly(hex, o));
+  if (!debute(l)) {
+    const autre = chemin(await traceLol(hex, o));
+    if (autre && (!l || debute(autre))) l = autre;
+  }
+  if (!l) return copie?.corps ?? null;
+  const corps = JSON.stringify(l);
+  await o.retenir({ [cle]: corps });
+  return corps;
 }
 
 export interface Outils {
@@ -354,6 +404,12 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
   if (departs) {
     const l = await lireDeparts(departs, o);
     return l ? succes(JSON.stringify(l)) : erreur(400, 'Avions non permis');
+  }
+  const trace = q.get('trace');
+  if (trace) {
+    if (!/^[0-9a-f]{6}$/.test(trace)) return erreur(400, 'Avion non permis');
+    const l = await lireChemin(trace, o);
+    return l ? succes(l) : erreur(503, 'Trace non disponible', { 'Retry-After': '30' });
   }
   const d = lireDemande(q);
   if (!d) return erreur(400, 'Zone non permise');

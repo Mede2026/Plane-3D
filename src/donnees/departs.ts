@@ -11,6 +11,8 @@ export interface Parcours {
   a: Aeroport | null;
   /** Le départ a été vu dans la trace de l'avion : il est sûr. */
   vu: boolean;
+  /** L'arrivée est déduite du trajet inverse : elle n'est que probable. */
+  inverse?: boolean;
 }
 
 const LOT = 6;
@@ -94,8 +96,42 @@ function observe(texte: string | null | undefined, aeroports: Endroit[]): Trajet
   return de && a ? [{ de: lire(de), a: lire(a), source: 'FlyItalyADSB' }] : [];
 }
 
+/** Un avion qui monte encore si bas a décollé tout près : un départ à plus de cette distance est faux. */
+const MONTEE_BASSE_M = 3_500;
+const PRES_DU_DEPART = 130_000;
+
+/** Écarte ce que l'avion contredit sous nos yeux. `ici` passe toujours avant la trace, et la trace avant les bases. */
+function verifier(depart: Depart | null, ici: Ici & Observe): { depart: Depart | null; possible: (de: { lat: number; lon: number }) => boolean } {
+  const { decolle } = ici;
+  if (decolle) {
+    const memeVol = depart?.de && !depart.a && distanceSphere(depart.de.lat, depart.de.lon, decolle.lat, decolle.lon) < 15_000;
+    return { depart: memeVol ? depart : { de: { lat: decolle.lat, lon: decolle.lon, sol: true }, a: null, avant: depart?.avant ?? null }, possible: () => true };
+  }
+  const bas = !ici.auSol && (ici.monteeMs ?? 0) > 2.5 && ici.altPressionM != null && ici.altPressionM < MONTEE_BASSE_M;
+  const possible = (de: { lat: number; lon: number }) => !bas || distanceSphere(de.lat, de.lon, ici.lat, ici.lon) < PRES_DU_DEPART;
+  // Un vol de ligne qui descend, bas, ne vient pas de l'aéroport juste devant lui : c'était son vol d'avant.
+  const revient = ligne(ici.indicatif) && !ici.auSol && (ici.monteeMs ?? 0) < -1.5 && ici.altPressionM != null && ici.altPressionM < MONTEE_BASSE_M && depart?.de && distanceSphere(depart.de.lat, depart.de.lon, ici.lat, ici.lon) < 60_000;
+  // La trace parle du vol précédent : on garde seulement l'habitude de ce numéro de vol.
+  if (depart && (revient || (depart.de && !possible(depart.de)) || (depart.a && !ici.auSol))) return { depart: { de: null, a: null, avant: depart.avant }, possible };
+  // Au sol loin du départ : il est arrivé ici.
+  if (depart?.de && !depart.a && ici.auSol && distanceSphere(depart.de.lat, depart.de.lon, ici.lat, ici.lon) > 30_000) return { depart: { ...depart, a: { lat: ici.lat, lon: ici.lon, sol: true } }, possible };
+  return { depart, possible };
+}
+
+const ligne = (indicatif: string | null | undefined) => /^[A-Z]{3}\d/.test(indicatif ?? '');
+
+/** Ce que le site voit lui-même de l'avion. */
+export interface Observe {
+  indicatif?: string | null;
+  trajet?: string | null;
+  altPressionM?: number | null;
+  /** Piste d'où il a décollé sous nos yeux. */
+  decolle?: { lat: number; lon: number } | null;
+}
+
 /** Réunit les bases de trajets, le départ observé et le dernier vol du même numéro. */
-export function combiner(bases: Trajet[], depart: Depart | null, ici: Ici & { trajet?: string | null }, aeroports: Endroit[]): Parcours | null {
+export function combiner(bases: Trajet[], trace: Depart | null, ici: Ici & Observe, aeroports: Endroit[]): Parcours | null {
+  const { depart, possible } = verifier(trace, ici);
   const vu = nommer(depart?.de ?? null, aeroports);
   const pose = nommer(depart?.a ?? null, aeroports);
   if (depart?.a) return vu || pose ? { de: vu, a: pose, vu: vu !== null } : null;
@@ -103,20 +139,21 @@ export function combiner(bases: Trajet[], depart: Depart | null, ici: Ici & { tr
   const avantDe = nommer(depart?.avant?.de ?? null, aeroports);
   const vols: Trajet[] = [];
   // Du plus sûr au moins sûr : ce qui a été observé passe avant les bases remplies à la main.
-  const listes = [observe(ici.trajet, aeroports), bases];
+  const listes = [observe(ici.trajet, aeroports), bases].map((l) => l.filter((x) => possible(x.de) || (vu && possible(x.a))));
   const premier = (f: (l: Trajet[]) => Trajet[]) => listes.reduce<Trajet | null>((t, l) => t ?? choisirTrajet(f(l), ici), null);
   if (vu) {
     // Le même numéro de vol, vu la dernière fois : plus sûr qu'une base jamais corrigée.
     if (avantA && (!avantDe || pareil(avantDe, vu)) && !pareil(avantA, vu)) vols.push({ de: vu, a: avantA, source: 'vu' });
-    const t = choisirTrajet(vols, ici) ?? premier((l) => l.filter((x) => pareil(x.de, vu)).map((x) => ({ ...x, de: vu })))
+    const direct = choisirTrajet(vols, ici) ?? premier((l) => l.filter((x) => pareil(x.de, vu)).map((x) => ({ ...x, de: vu })));
+    const t = direct
       // Beaucoup de vols font l'aller et le retour : la base a souvent l'autre sens.
       ?? premier((l) => l.filter((x) => pareil(x.a, vu)).map((x) => ({ ...x, de: vu, a: x.de })));
-    return { de: vu, a: t?.a ?? null, vu: true };
+    return { de: vu, a: t?.a ?? null, vu: true, ...(t && !direct ? { inverse: true } : {}) };
   }
   // Décollé d'ailleurs que le dit une base : elle parle d'un autre vol.
   const parti = depart?.de;
   const proche = (l: Trajet[]) => (parti ? l.filter((x) => distanceSphere(x.de.lat, x.de.lon, parti.lat, parti.lon) < 40_000) : l);
-  if (avantDe && avantA) vols.push({ de: avantDe, a: avantA, source: 'vu' });
+  if (avantDe && avantA && possible(avantDe)) vols.push({ de: avantDe, a: avantA, source: 'vu' });
   const t = choisirTrajet(proche(vols), ici) ?? premier(proche);
   return t && { de: t.de, a: t.a, vu: false };
 }
@@ -133,7 +170,7 @@ export class Trajets {
   }
 
   /** `douteux` : l'avion fait autre chose que ce que disent les bases. */
-  demander(r: Ici & { trajet?: string | null; hex: string; indicatif: string | null }, douteux?: (p: Parcours) => boolean): Parcours | null {
+  demander(r: Ici & Observe & { hex: string; indicatif: string | null }, douteux?: (p: Parcours) => boolean): Parcours | null {
     const cle = `${r.hex}.${r.indicatif ?? ''}`;
     let x = this.connus.get(cle);
     if (!x) {

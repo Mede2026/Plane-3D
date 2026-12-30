@@ -38,6 +38,8 @@ export interface Situation {
   vol: Vol;
   /** Distance à voler jusqu'à la piste, en mètres. */
   resteM: number | null;
+  /** Piste d'où il a décollé sous nos yeux. */
+  decolle: { lat: number; lon: number } | null;
 }
 
 /** Les valeurs de l'instant affiché, entre deux relevés : elles changent en continu. */
@@ -60,6 +62,11 @@ export class Fiche {
   private petit = '';
   private plusPres = Infinity;
   private devinee: Aeroport | null = null;
+  /** Piste d'où il a décollé sous nos yeux. */
+  private decolle: { lat: number; lon: number } | null = null;
+  /** Dernière phase qui prouve quelque chose : il monte de tout près, descend tout près, ou roule. */
+  private phase = '';
+  private reunir: (() => void) | null = null;
   private hauteurSol: number | null = null;
 
   constructor(
@@ -121,6 +128,7 @@ export class Fiche {
     proche.hidden = !passage || passage.quandMs < maintenant - 3000;
     if (passage) proche.textContent = `Passe près de toi à ${heureExacte(passage.quandMs)} (${rebours(passage.quandMs - maintenant)})`;
     this.demanderInfos(r);
+    this.observer(r, s.decolle);
     this.ecrireArrivee(direct, maintenant, s.resteM, s.vol);
     for (const [id, , lire] of LIGNES) this.valeur(this.q(`[data-id=${id}]`), lire(direct));
     if (r === this.dernier) return;
@@ -144,15 +152,40 @@ export class Fiche {
     this.dessinerTrajet();
   }
 
+  /** Refait le trajet dès que l'avion montre lui-même d'où il part. */
+  private observer(r: Releve, decolle: { lat: number; lon: number } | null): void {
+    const bas = !r.auSol && (r.altPressionM ?? Infinity) < 3_500;
+    const vz = r.monteeMs ?? 0;
+    const phase = r.auSol ? 'sol' : bas && vz > 2.5 ? 'monte' : bas && vz < -1.5 ? 'descend' : this.phase;
+    if (decolle?.lat === this.decolle?.lat && phase === this.phase) return;
+    this.decolle = decolle;
+    this.phase = phase;
+    this.reunir?.();
+  }
+
+  /** Bas, en descente et aligné avec une piste : c'est là qu'il se pose, quoi qu'en disent les bases. */
+  atterrir(a: Aeroport): void {
+    const prevue = this.parcours?.a;
+    if (prevue && distanceSphere(prevue.lat, prevue.lon, a.lat, a.lon) > 15_000) {
+      // Un trajet deviné par une base et contredit par l'avion ne vaut plus rien ; un départ observé reste vrai.
+      this.parcours = this.parcours!.vu ? { ...this.parcours!, a: null } : null;
+      this.devinee = null;
+    }
+    // Il ne vient pas de l'aéroport où il se pose, sauf si on l'a vu en décoller.
+    const { de } = this.parcours ?? {};
+    if (de && !this.decolle && distanceSphere(de.lat, de.lon, a.lat, a.lon) < 15_000) this.parcours = null;
+    if (!this.parcours?.a) this.deviner(a);
+  }
+
   private dessinerTrajet(): void {
     const { de = null, vu = false } = this.parcours ?? {};
     const a = this.arrivee;
-    this.q('.trajet').hidden = !de && !this.parcours?.a;
+    this.q('.trajet').hidden = !de && !a;
     this.q('.de').textContent = de?.code ?? '?';
     this.q('.de-v').textContent = de?.ville ?? 'départ non capté';
     this.q('.vers').textContent = a?.code ?? '?';
     this.q('.vers-v').textContent = a?.ville ?? 'non publiée';
-    this.q('.trajet em').textContent = vu ? 'Départ confirmé' : 'Trajet probable';
+    this.q('.trajet em').textContent = vu ? (this.parcours?.inverse ? 'Destination probable' : 'Départ confirmé') : this.parcours ? 'Trajet probable' : 'Vu en approche';
   }
 
   private ecrireArrivee(r: Releve, maintenant: number, resteM: number | null, moments: Vol): void {
@@ -206,6 +239,9 @@ export class Fiche {
     this.plusPres = Infinity;
     this.devinee = null;
     this.parcours = null;
+    this.reunir = null;
+    this.phase = '';
+    this.decolle = null;
     this.petit = '';
     this.q('.trajet').hidden = true;
     this.q('.photo').hidden = true;
@@ -225,14 +261,16 @@ export class Fiche {
     const reunir = async () => {
       const aeroports = await chargerAeroports();
       if (this.infosDe !== cle || !this.infos) return;
-      this.parcours = combiner(this.infos.trajets, depart, this.dernier ?? r, aeroports);
-      const de = depart?.de;
+      this.parcours = combiner(this.infos.trajets, depart, { ...(this.dernier ?? r), decolle: this.decolle }, aeroports);
+      const de = this.decolle ? { ...this.decolle, sol: true } : this.parcours?.de ? null : depart?.de;
+      this.petit = '';
       if (de && !nommer(de, aeroports)) {
         const pres = aeroports.map((a) => ({ a, d: distanceSphere(a.lat, a.lon, de.lat, de.lon) })).sort((x, y) => x.d - y.d)[0];
         this.petit = pres && pres.d < 80_000 ? `d’un petit aérodrome, à environ ${Math.round(pres.d / 1000)} km de ${pres.a.nom}` : 'd’un petit aérodrome';
       }
       this.dessinerTrajet();
     };
+    this.reunir = () => void reunir();
     void demanderDepart(r.hex, r.indicatif).then((d) => {
       depart = d;
       void reunir();

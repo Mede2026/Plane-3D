@@ -26,6 +26,9 @@ export class Flotte {
   private ecarts = new Map<string, number>();
   private suivant = 1;
   pistes: Pistes | null = null;
+  /** Piste d'où chaque avion a décollé sous nos yeux. C'est plus sûr que n'importe quelle base. */
+  readonly decolles = new Map<string, Approche>();
+  private approches = new Map<string, number>();
 
   constructor(
     /** Hauteur du niveau de la mer par rapport à l'ellipsoïde WGS84, en mètres. */
@@ -49,6 +52,21 @@ export class Flotte {
 
     for (const recu of lot.avions) {
       const { r, alt, piste } = this.pres(recu, this.altitudeMer(recu, median));
+      if (r.auSol && (r.vitesseMs ?? 0) < 30) {
+        this.decolles.delete(r.hex);
+        this.approches.delete(r.hex);
+      } else {
+        // Une remise des gaz ressemble à un départ : celui qui venait se poser n'a pas décollé d'ici.
+        if (piste && !r.auSol) this.approches.set(r.hex, r.instantMs);
+        const approche = this.approches.get(r.hex);
+        // Déjà vu décoller, et pas revenu vers une piste depuis : inutile de chercher encore.
+        const chercher = approche === undefined ? !this.decolles.has(r.hex) : r.instantMs - approche > 900_000;
+        const d = chercher ? this.pistes?.quittee(r, alt) : null;
+        if (d) {
+          this.decolles.set(r.hex, d);
+          this.approches.delete(r.hex);
+        }
+      }
       let a = this.parHex.get(r.hex) ?? this.creer(r.hex);
       if (a.traj.ajouter(r, alt, rendu, piste) === 'rupture') {
         a.sortant = true;
@@ -119,6 +137,8 @@ export class Flotte {
         if (this.parHex.get(a.hex) === a) {
           this.parHex.delete(a.hex);
           this.ecarts.delete(a.hex);
+          this.decolles.delete(a.hex);
+          this.approches.delete(a.hex);
         }
       }
     }
@@ -129,6 +149,8 @@ export class Flotte {
     this.avions.clear();
     this.parHex.clear();
     this.ecarts.clear();
+    this.decolles.clear();
+    this.approches.clear();
     this.horloge.vider();
   }
 }
