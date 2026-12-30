@@ -57,8 +57,9 @@ export interface Rarete {
   raison: string;
 }
 
-export function rarete(r: Pick<Releve, 'type' | 'indicatif'>): Rarete | null {
+export function rarete(r: Pick<Releve, 'type' | 'indicatif'> & { details?: Pick<Releve['details'], 'militaire'> }): Rarete | null {
   if (/^AF[12]$/.test(r.indicatif ?? '')) return { nom: 'Air Force One ou Two', raison: 'Indicatif de l’avion du président ou du vice-président américain.' };
   const t = r.type ? TYPES[r.type] : undefined;
-  return t ? { nom: t[0], raison: t[1] } : null;
+  if (t) return { nom: t[0], raison: t[1] };
+  return r.details?.militaire ? { nom: `Avion militaire${r.type ? ` ${r.type}` : ''}`, raison: 'Il appartient à une armée.' } : null;
 }

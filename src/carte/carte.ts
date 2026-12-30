@@ -90,11 +90,12 @@ function ajouterImagesPrecises(carte: CesiumWidget): void {
 
   // Fondu selon la hauteur de la caméra : de loin, on ne voit que l'image satellite, sans couture.
   // Une photo absente ou en erreur laisse voir l'image satellite dessous.
+  const photos: ImageryLayer[] = [];
+  for (let i = 1; i < carte.imageryLayers.length; i++) photos.push(carte.imageryLayers.get(i));
   const reglerFondu = () => {
     const h = carte.camera.positionCartographic.height;
     const alpha = 1 - adoucir((h - FONDU.plein) / (FONDU.debut - FONDU.plein));
-    for (let i = 1; i < carte.imageryLayers.length; i++) {
-      const c = carte.imageryLayers.get(i);
+    for (const c of photos) {
       c.alpha = alpha;
       c.show = alpha > 0;
     }

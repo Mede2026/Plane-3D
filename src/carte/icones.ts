@@ -57,6 +57,10 @@ export class Icones {
     this.liste = scene.primitives.add(new BillboardCollection({ scene }));
   }
 
+  montrer(oui: boolean): void {
+    this.liste.show = oui;
+  }
+
   creer(): Billboard {
     return this.liste.add({ position: Cartesian3.ZERO, show: false, disableDepthTestDistance: Number.POSITIVE_INFINITY });
   }

@@ -39,10 +39,11 @@ function version(): string {
 }
 
 export default defineConfig(({ command }) => ({
-  define: { __VERSION_FICHIERS__: JSON.stringify(command === 'build' ? version() : 'dev') },
+  define: { __VERSION_SITE__: JSON.stringify(command === 'build' ? new Date().toISOString().slice(0, 16) : 'dev'), __VERSION_FICHIERS__: JSON.stringify(command === 'build' ? version() : 'dev') },
   base: './',
   plugins: [fichiersCesium()],
-  build: { chunkSizeWarningLimit: 6000 },
+  // Cesium dans son propre fichier : après une mise à jour du site, il n'est pas téléchargé de nouveau.
+  build: { chunkSizeWarningLimit: 6000, rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'cesium', test: /node_modules[\\/](@?cesium|@zip|protobufjs|autolinker|dompurify|kdbush|rbush|ktx-parse|meshoptimizer|draco3d|grapheme|jsep|mersenne|nosleep|topojson|urijs|bitmap-sdf|lerc|earcut|tween|pako)/ }] } } } },
   server: {
     proxy: {
       // adsb.fi n'autorise pas les autres sites à lire ses données (CORS) : Vite fait le relais.

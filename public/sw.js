@@ -20,7 +20,18 @@ self.addEventListener('fetch', (e) => {
     if (connu) return connu;
     const rep = await fetch(e.request);
     // Mémoire pleine : le site continue normalement.
-    if (rep.status === 200) e.waitUntil(cache.put(e.request, rep.clone()).catch(() => {}));
+    if (rep.status === 200) {
+      const copie = rep.clone();
+      const garder = async () => {
+        await cache.put(e.request, copie);
+        // Les anciennes versions du même fichier (nom-XXXXXXXX.js) ne serviront plus : elles prenaient 4 Mo chacune.
+        const nom = (u) => /\/assets\/(.+)-[\w-]{8}\.(js|css|woff2)$/.exec(new URL(u).pathname)?.slice(1).join('.');
+        const ici = nom(url.href);
+        if (!ici) return;
+        for (const r of await cache.keys()) if (r.url !== url.href && nom(r.url) === ici) await cache.delete(r);
+      };
+      e.waitUntil(garder().catch(() => {}));
+    }
     return rep;
   };
   e.respondWith(repondre());

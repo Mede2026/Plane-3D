@@ -71,7 +71,7 @@ export class Fiche {
 
   constructor(
     private el: HTMLElement,
-    actions: { fermer: () => void; suivre: () => void; trajet: () => void; hublot: () => void },
+    actions: { fermer: () => void; suivre: () => void; trajet: () => void; hublot: () => void; revoir: () => void; carnet: (r: Releve, infos: Infos | null) => void },
   ) {
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div>
@@ -87,6 +87,8 @@ export class Fiche {
       <div class="actions"><button type="button" class="bouton plein suivre" aria-pressed="false">Suivre</button>
         <button type="button" class="bouton voir-trajet" hidden>Où il va</button>
         <button type="button" class="bouton hublot-bouton" hidden>Hublot</button>
+        <button type="button" class="bouton revoir" hidden>Revoir le vol</button>
+        <button type="button" class="bouton carnet-bouton" aria-pressed="false">Ajouter au carnet</button>
         <button type="button" class="bouton plus" aria-expanded="false">Plus d’infos</button></div>
       <div class="tout" hidden><a class="photo" target="_blank" rel="noopener" hidden>Voir une photo de cet avion sur airport-data.com</a><div class="sections"></div></div>`;
     this.q = (s) => el.querySelector(s)!;
@@ -94,6 +96,8 @@ export class Fiche {
     this.q<HTMLButtonElement>('.suivre').onclick = actions.suivre;
     this.q<HTMLButtonElement>('.voir-trajet').onclick = actions.trajet;
     this.q<HTMLButtonElement>('.hublot-bouton').onclick = actions.hublot;
+    this.q<HTMLButtonElement>('.revoir').onclick = actions.revoir;
+    this.q<HTMLButtonElement>('.carnet-bouton').onclick = () => this.dernier && actions.carnet(this.dernier, this.infos);
     const plus = this.q<HTMLButtonElement>('.plus');
     plus.onclick = () => {
       const ouvert = this.q('.tout').hidden;
@@ -313,6 +317,15 @@ export class Fiche {
   /** Le hublot demande un modèle 3D de cet avion. */
   hublot(possible: boolean): void {
     this.q('.hublot-bouton').hidden = !possible;
+  }
+
+  /** `revoir` : son chemin est connu. `note` : il est déjà dans le carnet. */
+  boutons(revoir: boolean, note: boolean): void {
+    this.q('.revoir').hidden = !revoir;
+    const b = this.q('.carnet-bouton');
+    const texte = note ? '✓ Dans ton carnet' : 'Ajouter au carnet';
+    if (b.textContent !== texte) b.textContent = texte;
+    b.setAttribute('aria-pressed', String(note));
   }
 
   suivi(actif: boolean): void {

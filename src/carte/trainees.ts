@@ -45,6 +45,10 @@ export class Trainees {
     scene.primitives.add(this.tetes);
   }
 
+  montrer(oui: boolean): void {
+    this.blocs.show = this.tetes.show = oui;
+  }
+
   noter(id: number, pos: Cartesian3, alt: number, opacite: number, maintenant: number): void {
     let t = this.traces.get(id);
     if (!t) {

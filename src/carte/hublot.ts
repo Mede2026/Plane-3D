@@ -5,7 +5,9 @@ import { CATALOGUE } from './modeles';
 import dimensions from './peinture.json';
 
 /** Regard de départ : un peu vers l'avant pour voir l'aile, un peu vers le bas pour voir le sol. */
-const DEPART = { lacet: 24, site: -11 };
+const DEPART = { lacet: 18, site: -14 };
+/** Place de l'œil : part de la longueur derrière le centre, et part de la hauteur du fuselage. Pour les essais. */
+export const OEIL = { arriere: 0.12, haut: 0.85 };
 
 /** Vue d'un passager : l'œil est au hublot, derrière l'aile, et bouge avec l'avion. */
 export class Hublot {
@@ -50,7 +52,7 @@ export class Hublot {
     const fichier = v.choix!.fichier;
     const [bas, haut, demi] = (dimensions as unknown as Record<string, number[]>)[fichier];
     // Repère de l'avion : x vers le nez, y vers la gauche, z vers le haut.
-    const oeil = new Cartesian3(-0.13 * CATALOGUE[fichier].longueur, this.cote * (demi + 0.35), bas + (haut - bas) * 0.6);
+    const oeil = new Cartesian3(-OEIL.arriere * CATALOGUE[fichier].longueur, this.cote * (demi + 0.35), bas + (haut - bas) * OEIL.haut);
     const [l, s] = [this.regard.lacet * RAD, this.regard.site * RAD];
     const devant = new Cartesian3(Math.sin(l) * Math.cos(s), this.cote * Math.cos(l) * Math.cos(s), Math.sin(s));
     const { camera } = this.scene;

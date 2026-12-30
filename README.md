@@ -48,6 +48,11 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | La météo d'un endroit touché | `src/donnees/ciel.ts`, `src/interface/endroit.ts` |
 | Le zoom et les gestes | `src/carte/gestes.ts` |
 | La vue du hublot | `src/carte/hublot.ts` |
+| Le radar de pluie | `src/carte/radar.ts` |
+| Le vol revu en 3D | `src/mouvement/relecture.ts`, `src/carte/relecture.ts` |
+| Le carnet et son compte | `src/donnees/carnet.ts`, `src/interface/carnet.ts` |
+| La piste en service, où se placer | `src/mouvement/service.ts` |
+| Le journal de bugs | `src/donnees/bugs.ts` |
 | L'accueil, le tableau d'un aéroport | `src/interface/accueil.ts`, `src/interface/aeroport.ts` |
 | La netteté selon l'appareil | `Nettete` dans `src/carte/carte.ts` |
 | L'apparence | `src/style.css`, `src/carte/couleurs.ts` |
@@ -140,6 +145,10 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - Les bâtiments viennent d'OpenStreetMap : ceux que personne n'a dessinés manquent. Leurs fenêtres et leurs couleurs sont inventées.
 - Les pistes sont aux vraies positions, mais le détail de leurs lumières (rampe d'approche, PAPI) est un modèle type.
 - Sur téléphone, l'image passe à 30 par seconde après 3 secondes sans toucher l'écran, sauf quand on suit un avion : la batterie dure plus longtemps.
+- La piste en service est déduite des avions vus, sinon du vent. L'endroit proposé pour la photo est un calcul : vérifie qu'il est public et permis.
+- Le vol revu passe par les points reçus ; entre deux points, le mouvement est calculé.
+- Le compte du carnet est facultatif. Il est partagé avec le jeu Wordle-fr (même projet Supabase). Chacun ne lit que son carnet.
+- Le journal de bugs envoie les pannes et la fluidité à Supabase, sans position, sans courriel et sans compte. Effacé après 14 jours. Il se coupe dans « Tous les crédits ».
 - Ne pas utiliser pour la navigation.
 
 ## Crédits et conditions
@@ -149,6 +158,7 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - **Photos aériennes :** [ministère des Ressources naturelles et des Forêts](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), CC BY 4.0 ; États-Unis : USDA/USGS ; France : © IGN (Licence Ouverte 2.0) ; Pays-Bas : Beeldmateriaal.nl, PDOK (CC BY 4.0) ; Suisse : © swisstopo ; Espagne : PNOA (CC BY 4.0 scne.es).
 - **Photos d'avions :** [planespotters.net](https://www.planespotters.net), © photographe nommé sur chaque image.
 - **Turbulences :** SIGMET, G-AIRMET et PIREP de [aviationweather.gov](https://aviationweather.gov) (NOAA).
+- **Pluie :** [Weather data by RainViewer](https://www.rainviewer.com/).
 - **Météo d'un endroit :** [Weather data by Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0, usage non commercial).
 - **Retards :** [FAA](https://nasstatus.faa.gov).
 - **Trajets et avions :** [Virtual Radar Server](https://github.com/vradarserver/standing-data) (CC0) et [adsbdb](https://www.adsbdb.com).

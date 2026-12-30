@@ -349,7 +349,70 @@ async function lireChemin(hex: string, o: Outils): Promise<string | null> {
   return corps;
 }
 
+/** Renseignements qui ne changent presque jamais : envoyés une seule fois à chaque visiteur. */
+const FIXES = 'flight r t desc type ownOp year category dbFlags squawk emergency trajet'.split(' ');
+/** Lus seulement dans la fiche de l'avion choisi. */
+const DETAILS = 'messages rssi ias tas mach mag_heading track_rate wd ws oat nav_modes nav_qnh nav_altitude_mcp'.split(' ');
+/** Un avion sur douze garde ses détails : le site en tire la déclinaison magnétique du coin. */
+const TEMOIN = 12;
+
+/** Ajoute à chaque avion `st` : l'heure du lot où ses renseignements fixes ont changé. */
+export function dater(lot: Lot, ancien: string | null): Lot {
+  let avant = new Map<unknown, Objet>();
+  let heure = lot.now;
+  try {
+    if (ancien) {
+      const l = JSON.parse(ancien) as Lot;
+      avant = new Map(l.ac.map((a) => [a.hex, a]));
+      // Toujours après le lot précédent, même si l'horloge du réseau recule : aucun changement n'est manqué.
+      heure = Math.max(lot.now, enMs(l.now) + 1);
+    }
+  } catch {
+    // Copie illisible : tout est renvoyé.
+  }
+  return { now: lot.now, ac: lot.ac.map((a) => {
+    const v = avant.get(a.hex);
+    if (typeof v?.st !== 'number') return { ...a, st: heure };
+    // Un réseau ne connaît pas toujours tout : ce que l'autre a déjà dit reste vrai.
+    const x: Objet = { ...garder(v, FIXES), ...a };
+    // Autre numéro de vol : l'ancien trajet ne vaut plus rien.
+    if (x.flight !== v.flight && a.trajet === undefined) delete x.trajet;
+    return { ...x, st: FIXES.every((c) => x[c] === v[c]) ? v.st : heure };
+  }) };
+}
+
+/** Réponse allégée : `depuis` = heure du dernier lot reçu par ce visiteur, `pour` = avion dont il lit la fiche. */
+export function alleger(corps: string, depuis: number, pour: string | null): string {
+  const { now, ac } = JSON.parse(corps) as Lot;
+  return JSON.stringify({ now, ac: ac.map((a, i) => {
+    const x = { ...a };
+    if (a.hex !== pour && i % TEMOIN) for (const c of DETAILS) delete x[c];
+    if (typeof a.st === 'number' && a.st <= depuis) {
+      for (const c of FIXES) delete x[c];
+      x.m = 1;
+    }
+    delete x.st;
+    return x;
+  }) });
+}
+
+/** Lignes du journal de bugs, vérifiées et raccourcies. `null` : message refusé. */
+export function lireJournal(texte: string): { session: string; version: string; appareil: string; lignes: Objet[] } | null {
+  if (texte.length > 16_000) return null;
+  try {
+    const { session, version, appareil, lignes } = JSON.parse(texte) as Record<string, unknown>;
+    if (typeof session !== 'string' || !/^[\w-]{6,40}$/.test(session) || !Array.isArray(lignes)) return null;
+    return {
+      session, version: String(version ?? '').slice(0, 40), appareil: String(appareil ?? '').slice(0, 300),
+      lignes: lignes.slice(0, 30).map((l: Objet) => ({ genre: String(l?.genre ?? '?').slice(0, 20), message: String(l?.message ?? '').slice(0, 600), donnees: JSON.stringify(l?.donnees ?? null).length < 2_000 ? l?.donnees ?? null : null })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface Outils {
+  noter?(j: NonNullable<ReturnType<typeof lireJournal>>): Promise<void>;
   /** Lecture et écriture par lot, sans verrou. */
   lire(cles: string[]): Promise<{ cle: string; corps: string; age_ms: number }[]>;
   retenir(lot: Record<string, string>): Promise<void>;
@@ -396,10 +459,16 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
 
   if (!permise) return erreur(403, 'Origine non permise');
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: { ...entetes, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '86400' } });
+    return new Response(null, { status: 204, headers: { ...entetes, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Max-Age': '86400' } });
+  }
+  const q = new URL(req.url).searchParams;
+  if (req.method === 'POST' && q.get('journal') === '1' && o.noter) {
+    const j = lireJournal(await req.text());
+    if (!j) return erreur(400, 'Journal illisible');
+    await o.noter(j);
+    return new Response(null, { status: 204, headers: entetes });
   }
   if (req.method !== 'GET') return erreur(405, 'Méthode non permise');
-  const q = new URL(req.url).searchParams;
   const departs = q.get('departs');
   if (departs) {
     const l = await lireDeparts(departs, o);
@@ -414,15 +483,19 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
   const d = lireDemande(q);
   if (!d) return erreur(400, 'Zone non permise');
 
-  for (let essai = 0; essai < 4; essai++) {
+  // Demande allégée : seulement pour les avions, et si le visiteur la comprend.
+  const depuis = q.get('depuis');
+  const pour = q.get('pour');
+  const avions = (corps: string) => succes(d.complement && depuis !== null ? alleger(corps, Number(depuis) || 0, pour) : corps.replace(/,"st":\d+/g, ''));
+  for (let essai = 0; essai < 8; essai++) {
     const c = await o.reserver(d.cle, d.fraisMs);
     const age = c.age_ms ?? Infinity;
-    if (c.corps && age < d.fraisMs) return succes(c.corps);
+    if (c.corps && age < d.fraisMs) return avions(c.corps);
     const secours = c.corps && age < d.secoursMs ? c.corps : null;
 
     if (!c.reserve) {
       // Quelqu'un d'autre est déjà en train de demander la suite.
-      if (secours) return succes(secours);
+      if (secours) return avions(secours);
       await o.dormir(400);
       continue;
     }
@@ -438,26 +511,27 @@ export async function repondre(req: Request, o: Outils): Promise<Response> {
       const [rep, plus] = await Promise.all([o.appeler(d.url).catch((e) => new Response(String(e), { status: 504 })), completer(d, o)]);
       // adsb.fi en panne : l'autre réseau suffit pour ne pas vider la carte.
       const seul = async () => {
-        const corps = JSON.stringify({ ...plus!, now: enMs(plus!.now) });
+        const corps = JSON.stringify(dater({ ...plus!, now: enMs(plus!.now) }, c.corps));
         await o.enregistrer(d.cle, corps);
-        return succes(corps);
+        return avions(corps);
       };
       if (rep.status === 429 && d.complement) {
         const s = Math.max(30, Number(rep.headers.get('retry-after')) || 0);
         await o.bloquer(s * 1000);
         if (plus?.ac.length) return await seul();
-        return secours ? succes(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
+        return secours ? avions(secours) : erreur(429, 'Limite d’adsb.fi atteinte', { 'Retry-After': String(s) });
       }
       if (!rep.ok && plus?.ac.length) return await seul();
       if (!rep.ok) throw new Error(`${d.url} : ${rep.status}`);
       const utile = d.alleger(await (d.texte ? rep.text() : rep.json()));
       if (!utile) throw new Error('Réponse inattendue');
-      const corps = JSON.stringify(plus && typeof (utile as Lot).now === 'number' ? fusionner(utile as Lot, plus) : utile);
+      const lot = d.complement && typeof (utile as Lot).now === 'number' ? (utile as Lot) : null;
+      const corps = JSON.stringify(lot ? dater(plus ? fusionner(lot, plus) : { ...lot, now: enMs(lot.now) }, c.corps) : utile);
       await o.enregistrer(d.cle, corps);
-      return succes(corps);
+      return avions(corps);
     } catch (e) {
       console.error(e);
-      return secours ? succes(secours) : erreur(502, 'La source ne répond pas');
+      return secours ? avions(secours) : erreur(502, 'La source ne répond pas');
     }
   }
   return erreur(503, 'Réessaie dans un instant', { 'Retry-After': '3' });

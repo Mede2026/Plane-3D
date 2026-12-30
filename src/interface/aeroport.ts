@@ -3,6 +3,7 @@ import type { Endroit } from '../donnees/lieux';
 import { type Bulletin, resumer } from '../donnees/meteo';
 import { type Parcours, Trajets } from '../donnees/departs';
 import { chargerTrajets, distanceSphere } from '../donnees/infos';
+import { type Place, enService, placePhoto } from '../mouvement/service';
 import { ecart } from '../mouvement/angles';
 import type { Journal, Vol } from '../mouvement/journal';
 import type { Pistes } from '../mouvement/pistes';
@@ -17,6 +18,10 @@ export interface Arrivee { hex: string; heure: string; nom: string; de: string }
 export interface Ligne { v: Visuel; trajet: Parcours | null; distanceM: number; vol: Vol }
 export interface Groupes { sol: Ligne[]; arrivees: Ligne[]; departs: Ligne[] }
 const RECENT = 30 * 60_000;
+/** Endroits publics connus pour regarder les avions. */
+const CONSEILS: Record<string, string> = {
+  YUL: ' Le parc Jacques-de-Lesseps, à Dorval, est fait pour ça : il est à côté des pistes 06R et 24L.',
+};
 
 /** Range les avions autour d'un aéroport : ceux qui arrivent, ceux qui partent, ceux qui sont au sol. */
 export function trier(a: Endroit, visuels: Iterable<Visuel>, pistes: Pistes, trajetDe: (r: Releve, douteux?: (p: Parcours) => boolean) => Parcours | null, journal: Journal, maintenant: number): Groupes {
@@ -76,23 +81,26 @@ export class PanneauAeroport {
   aeroport: Endroit | null = null;
   private trajets = new Trajets(chargerTrajets);
   private prochain = 0;
+  private place: Place | null = null;
 
   constructor(
     private el: HTMLElement,
     private pistes: Pistes,
     private journal: Journal,
     private decolles: ReadonlyMap<string, { lat: number; lon: number }>,
-    private actions: { fermer: () => void; choisir: (hex: string) => void; voir: (a: Endroit) => void },
+    private actions: { fermer: () => void; choisir: (hex: string) => void; voir: (a: Endroit) => void; placer: (l: { lat: number; lon: number }) => void },
   ) {
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div>
         <button type="button" class="fermer" aria-label="Fermer"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
       <p class="temps"></p>
       <p class="retards" hidden></p>
+      <div class="service" hidden><b></b><p></p><button type="button" class="bouton placer">Me placer là</button></div>
       <button type="button" class="bouton plein voir">Voir l’aéroport de près</button>
       <div class="listes"></div>`;
     el.querySelector<HTMLButtonElement>('.fermer')!.onclick = actions.fermer;
     el.querySelector<HTMLButtonElement>('.voir')!.onclick = () => this.aeroport && actions.voir(this.aeroport);
+    el.querySelector<HTMLButtonElement>('.placer')!.onclick = () => this.place && actions.placer(this.place);
     el.addEventListener('click', (e) => {
       const hex = (e.target as Element).closest<HTMLElement>('[data-hex]')?.dataset.hex;
       if (hex) this.actions.choisir(hex);
@@ -102,6 +110,7 @@ export class PanneauAeroport {
   ouvrir(a: Endroit): void {
     this.aeroport = a;
     this.prochain = 0;
+    this.place = null;
     this.el.hidden = false;
     this.el.scrollTop = 0;
   }
@@ -129,6 +138,17 @@ export class PanneauAeroport {
     const seuils = this.pistes.autour(a.lat, a.lon, 7_000);
     ecrire(q('.modele'), [a.pays, seuils[0] && `altitude ${nb.format(seuils[0].alt)} m`].filter(Boolean).join(' · '));
     ecrire(q('.temps'), bulletin ? resumer(bulletin) : 'Météo non disponible pour cet aéroport.');
+
+    const vent = bulletin && { de: bulletin.ventDe, kt: bulletin.ventKt };
+    const sert = enService(this.pistes, a, maintenant, vent);
+    q('.service').hidden = !sert;
+    if (sert) {
+      const p = placePhoto(sert.piste, maintenant);
+      // La place suit le Soleil sans changer à chaque seconde.
+      if (!this.place || distanceSphere(this.place.lat, this.place.lon, p.lat, p.lon) > 50) this.place = p;
+      ecrire(q('.service b'), `${sert.vus ? 'Atterrissages' : 'Atterrissages probables'} : piste ${sert.piste.nom}`);
+      ecrire(q('.service p'), `${sert.vus ? `${sert.vus} avion${sert.vus > 1 ? 's' : ''} vu${sert.vus > 1 ? 's' : ''} depuis 25 minutes.` : 'D’après le vent.'} Pour la photo : environ 1 km avant la piste, ils passent à ${p.hauteurM} m de haut${p.soleilDansLeDos ? ', Soleil dans le dos' : ''}. Choisis un endroit public près de là.${CONSEILS[a.code] ?? ''}`);
+    }
 
     const r = retards(a.code).map(decrire).join(' ');
     q('.retards').hidden = !r;

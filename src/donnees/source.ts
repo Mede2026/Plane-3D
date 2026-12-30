@@ -57,7 +57,53 @@ interface AvionBrut {
   messages?: number;
   rssi?: number;
   dst?: number;
+  /** 1 : les renseignements fixes n'ont pas changé, ils sont omis. */
+  m?: number;
 }
+/** Renseignements fixes, envoyés une seule fois par le relais (voir `alleger` dans supabase/functions/avions). */
+const FIXES = ['flight', 'r', 't', 'desc', 'type', 'ownOp', 'year', 'category', 'dbFlags', 'squawk', 'emergency', 'trajet'] as const;
+
+/** Complète les réponses allégées avec ce qu'on sait déjà de chaque avion. */
+export class Memoire {
+  private zone = '';
+  private depuis = 0;
+  private connus = new Map<string, AvionBrut>();
+
+  /** Suite de l'adresse : le relais renvoie seulement ce qui a changé depuis. */
+  demande(zone: string, choisi: string | null): string {
+    if (zone !== this.zone) this.oublier();
+    this.zone = zone;
+    return `&depuis=${this.depuis}${choisi ? `&pour=${choisi}` : ''}`;
+  }
+
+  completer(brut: ReponseBrute, zone: string): ReponseBrute {
+    if (zone !== this.zone || !Array.isArray(brut?.ac) || typeof brut.now !== 'number') return brut;
+    let perdu = false;
+    const vus = new Map<string, AvionBrut>();
+    const ac = brut.ac.map((a) => {
+      if (!a.hex) return a;
+      const fixes = a.m ? this.connus.get(a.hex) : (Object.fromEntries(FIXES.filter((c) => a[c] !== undefined).map((c) => [c, a[c]])) as AvionBrut);
+      if (!fixes) {
+        perdu = true;
+        return a;
+      }
+      vus.set(a.hex, fixes);
+      return a.m ? { ...fixes, ...a } : a;
+    });
+    // Un avion peut manquer dans un lot puis revenir : on garde les autres, sans dépasser une limite.
+    if (this.connus.size > 6_000) this.connus.clear();
+    for (const [h, f] of vus) this.connus.set(h, f);
+    // Un renseignement manque : la prochaine demande reprend tout.
+    this.depuis = perdu ? 0 : brut.now;
+    return { ...brut, ac };
+  }
+
+  oublier(): void {
+    this.connus.clear();
+    this.depuis = 0;
+  }
+}
+
 interface ReponseBrute {
   now?: number;
   ac?: AvionBrut[];
@@ -141,17 +187,19 @@ export function lireReponse(brut: ReponseBrute): Lot {
 const PROXY_EN_LIGNE: string | undefined = import.meta.env?.VITE_PROXY_AVIONS;
 export const sourceDisponible = Boolean(import.meta.env?.DEV || PROXY_EN_LIGNE);
 
-function adresse({ lat, lon, rayonNM }: Zone): string {
-  if (PROXY_EN_LIGNE) return `${PROXY_EN_LIGNE}?lat=${lat}&lon=${lon}`;
+const memoire = new Memoire();
+
+function adresse({ lat, lon, rayonNM }: Zone, choisi: string | null): string {
+  if (PROXY_EN_LIGNE) return `${PROXY_EN_LIGNE}?lat=${lat}&lon=${lon}${memoire.demande(`${lat},${lon}`, choisi)}`;
   return `/api/adsb/v3/lat/${lat}/lon/${lon}/dist/${rayonNM}`;
 }
 
-export async function chargerAvions(zone: Zone, signal: AbortSignal): Promise<Lot> {
+export async function chargerAvions(zone: Zone, signal: AbortSignal, choisi: string | null = null): Promise<Lot> {
   if (!sourceDisponible) throw new ErreurSource('Aucun proxy configuré', 0);
-  const rep = await fetch(adresse(zone), { signal, cache: 'no-store' });
+  const rep = await fetch(adresse(zone, choisi), { signal, cache: 'no-store' });
   if (!rep.ok) {
     const s = Number(rep.headers.get('retry-after'));
     throw new ErreurSource(`Erreur ${rep.status}`, rep.status, s > 0 ? s * 1000 : null);
   }
-  return lireReponse((await rep.json()) as ReponseBrute);
+  return lireReponse(memoire.completer((await rep.json()) as ReponseBrute, `${zone.lat},${zone.lon}`));
 }

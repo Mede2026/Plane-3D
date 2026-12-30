@@ -18,6 +18,8 @@ export interface Nouvelles {
   rare: { hex: string; nom: string } | null;
   aeroport: Endroit | null;
   arrivees: Arrivee[];
+  /** Avions dans le carnet. */
+  carnet: number;
 }
 
 /** Page d'accueil : la prochaine photo en grand, la météo et les arrivées de l'aéroport voisin. */
@@ -27,7 +29,7 @@ export class Accueil {
 
   constructor(
     private el: HTMLElement,
-    private actions: { fermer: () => void; position: () => void; photo: () => void; choisir: (hex: string) => void; aeroport: () => void },
+    private actions: { fermer: () => void; position: () => void; photo: () => void; choisir: (hex: string) => void; aeroport: () => void; carnet: () => void },
   ) {
     el.innerHTML = `
       <button type="button" class="fermer" aria-label="Fermer l’accueil"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
@@ -47,7 +49,9 @@ export class Accueil {
         <button type="button" data-t="rare"><b>★</b><span></span></button>
       </div>
       <section class="arrivees" hidden><header><h3></h3><button type="button" class="lien">Voir tout</button></header><ul></ul></section>
+      <button type="button" class="bouton carnet-ouvrir"></button>
       <button type="button" class="bouton explorer">Explorer la carte</button>`;
+    this.q<HTMLButtonElement>('.carnet-ouvrir').onclick = actions.carnet;
     this.q<HTMLButtonElement>('.fermer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.explorer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.lien').onclick = actions.aeroport;
@@ -116,6 +120,7 @@ export class Accueil {
       r.dataset.hex = n.rare.hex;
       r.lastElementChild!.textContent = n.rare.nom;
     }
+    this.ecrire('.carnet-ouvrir', n.carnet ? `Mon carnet · ${n.carnet} avion${n.carnet > 1 ? 's' : ''}` : 'Mon carnet');
     this.q('.arrivees').hidden = !n.aeroport || !n.arrivees.length;
     if (n.aeroport) this.ecrire('.arrivees h3', `Arrivées à ${n.aeroport.nom} (${n.aeroport.code})`);
     this.liste(this.q('.arrivees ul'), n.arrivees.slice(0, 3).map((x) => ({ hex: x.hex, textes: [x.heure, x.nom, x.de] })));

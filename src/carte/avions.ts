@@ -102,6 +102,8 @@ export class CoucheAvions {
   /** Avion déjà nommé par le panneau photo. */
   annonce: string | null = null;
   auHublot = false;
+  /** Pendant un vol revu, le trafic en direct est caché. */
+  cachee = false;
   /** Pendant l'approche de la caméra, on ne charge rien de lourd : l'image saccaderait. */
   approche = false;
   /** 0 = jour, 1 = nuit. */
@@ -116,7 +118,7 @@ export class CoucheAvions {
     this.etiquettes = scene.primitives.add(new LabelCollection({ scene }));
     scene.primitives.add(this.lignes);
     scene.preRender.addEventListener(() => {
-      for (const v of this.visuels.values()) if (v.pion?.modele.show) v.pion.peinture.avancer(scene.camera.viewMatrix, v.matrice);
+      for (const v of this.visuels.values()) if (v.pion?.modele.show) v.pion.peinture.avancer(scene.camera.viewMatrix, v.matrice, this.nuit);
     });
     this.aplomb = this.lignes.add({
       show: false, width: 1.2, positions: [Cartesian3.ZERO, Cartesian3.UNIT_X],
@@ -144,7 +146,7 @@ export class CoucheAvions {
     this.enRoute.add(url);
     this.creerModele(url)
       .then(
-        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche), peinture: new Peinture(modele, url.split('/')[1]) }),
+        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche), peinture: new Peinture(modele, url.split('/')[1], url.startsWith('detaille')) }),
         (e) => {
           this.echecs.set(url, (this.echecs.get(url) ?? 0) + 1);
           console.warn(`Modèle illisible : ${url}`, e);
@@ -173,7 +175,9 @@ export class CoucheAvions {
     if (this.approche && v.pion) return;
     const url = `${v.avion.hex === this.suivi && !this.approche ? 'detaille' : 'leger'}/${choix.fichier}`;
     if (v.pion?.url === url) return;
-    const nouveau = v.attente?.url === url ? v.attente : this.prendreModele(url, CATALOGUE[choix.fichier]);
+    // Le modèle léger n'a pas d'ailes souples : seuls ses becs bougeraient, détachés de l'aile.
+    const fiche = CATALOGUE[choix.fichier];
+    const nouveau = v.attente?.url === url ? v.attente : this.prendreModele(url, url.startsWith('leger') ? { ...fiche, animations: fiche.animations.filter((a) => a !== 'flexion_ailes') } : fiche);
     if (v.attente && v.attente !== nouveau) this.rendrePion(v.attente);
     v.attente = null;
     if (!nouveau) return;
@@ -241,6 +245,9 @@ export class CoucheAvions {
       this.prochainTri = maintenant + 300;
       this.trier();
     }
+    this.icones.montrer(!this.cachee && !this.auHublot);
+    this.etiquettes.show = !this.cachee && !this.auHublot;
+    this.trainees.montrer(!this.cachee && !this.auHublot);
     this.icones.preparer(this.scene.camera);
     for (const v of this.visuels.values()) {
       if (v.neuf || !v.tour) continue;
@@ -303,7 +310,7 @@ export class CoucheAvions {
     for (const v of tous) {
       const choisi = v.avion.hex === this.choisi;
       const limite = (v.pion ? LOIN : PRES) * (choisi ? 2 : 1);
-      const veut = v.distance < limite && n < MODELES_MAX && v.choix !== null && v.avion.opacite > 0;
+      const veut = !this.cachee && v.distance < limite && n < MODELES_MAX && v.choix !== null && v.avion.opacite > 0;
       if (veut) {
         n++;
         this.choisirPion(v);
@@ -371,7 +378,7 @@ export class CoucheAvions {
   private dessinerAplomb(): void {
     const v = this.trouver(this.choisi);
     const e = v?.avion.etat;
-    this.aplomb.show = Boolean(!this.auHublot && v && e && e.sol === 0 && v.avion.opacite > 0.5);
+    this.aplomb.show = Boolean(!this.auHublot && !this.cachee && v && e && e.sol === 0 && v.avion.opacite > 0.5);
     if (!this.aplomb.show || !v || !e) return;
     const sol = this.scene.globe.getHeight(Cartographic.fromDegrees(e.lon, e.lat)) ?? 0;
     this.aplomb.positions = [v.position, Cartesian3.fromDegrees(e.lon, e.lat, sol)];

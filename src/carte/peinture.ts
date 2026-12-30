@@ -1,5 +1,6 @@
 import { Cartesian2, Cartesian3, Cartesian4, Color, CustomShader, Matrix4, type Model, UniformType } from 'cesium';
 import type { Livree } from './livrees';
+import { CATALOGUE } from './modeles';
 import MESURES from './peinture.json';
 
 /** Bas, haut et demi-largeur du fuselage, nez, arrière, sommet de la queue (mètres), couleur d'origine de la queue. */
@@ -15,9 +16,39 @@ const lineaire = (css: string) => {
 
 // Les pièces sont reconnues à leur couleur d'origine, puis à leur place dans l'avion.
 const FRAGMENT = `
+float trait(float v, float pas, float net) {
+  return (1.0 - smoothstep(0.004, 0.006 + net, abs(fract(v / pas + 0.5) - 0.5) * pas)) * clamp(0.012 / net, 0.35, 1.0);
+}
+float hasard(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.5453); }
+// De près : joints entre les tôles, teinte un peu différente de chaque panneau, reflet du ciel.
+void tole(inout czm_modelMaterial material, vec3 p, vec3 positionEC, vec3 fond, float force) {
+  float envergure = abs(p.y);
+  float corde = p.x + envergure * 0.44;
+  float net = max(fwidth(corde), fwidth(envergure));
+  float pres = force * (1.0 - smoothstep(0.03, 0.14, net));
+  vec2 panneau = vec2(floor(corde / 1.15 + 0.5), floor(envergure / 1.9 + 0.5));
+  float joint = max(trait(corde, 1.15, net), trait(envergure, 1.9, net) * 0.8);
+  float vis = trait(corde + 0.05, 1.15, net) * step(0.55, fract(envergure / 0.11)) * 0.25 * (1.0 - smoothstep(0.004, 0.02, net));
+  float usure = (hasard(panneau) - 0.5) * 0.07 + (hasard(floor(vec2(envergure * 9.0, corde * 0.6))) - 0.5) * 0.02;
+  vec3 c = fond * (1.0 + usure * pres) * (1.0 - 0.42 * joint * pres) * (1.0 - vis * pres);
+  vec3 vue = normalize(-positionEC);
+  float rasant = pow(1.0 - clamp(dot(material.normalEC, vue), 0.0, 1.0), 3.0);
+  material.baseColor.rgb = c;
+  material.diffuse = c;
+  material.specular = vec3(0.05);
+  material.roughness = 0.38;
+  material.emissive += vec3(0.42, 0.58, 0.78) * rasant * 0.34 * u_jour;
+}
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-  if (u_actif < 0.5) return;
   vec3 b = material.baseColor.rgb;
+  if (u_detail > 0.5) {
+    vec3 q = (u_versAvion * vec4(fsInput.attributes.positionEC, 1.0)).xyz;
+    if (distance(b, vec3(0.399, 0.442, 0.488)) < 0.03) { tole(material, q, fsInput.attributes.positionEC, vec3(0.47, 0.5, 0.53), 1.0); return; }
+    if (distance(b, vec3(0.619, 0.652, 0.687)) < 0.03) { tole(material, q, fsInput.attributes.positionEC, vec3(0.62, 0.65, 0.68), 0.3); return; }
+    // Feux de bout d'aile : de jour, un simple verre coloré, pas un point éblouissant.
+    if (u_jour > 0.5 && max(b.r, max(b.g, b.b)) > 0.5 && min(b.r, min(b.g, b.b)) < 0.25 && abs(q.y) > u_demi * 0.8) material.diffuse = material.baseColor.rgb = b * 0.22 + 0.05;
+  }
+  if (u_actif < 0.5) return;
   bool queue = distance(b, u_origine) < 0.03;
   bool moteur = distance(b, vec3(0.90, 0.92, 0.93)) < 0.013;
   bool blanc = !moteur && distance(b, vec3(0.92, 0.93, 0.95)) < 0.02;
@@ -60,12 +91,14 @@ export class Peinture {
   constructor(
     modele: Model,
     private fichier: string,
+    /** Modèle vu de près : les ailes montrent leurs panneaux de métal. */
+    private detail = false,
   ) {
     const v3 = () => ({ type: UniformType.VEC3, value: new Cartesian3() });
     const v4 = () => ({ type: UniformType.VEC4, value: new Cartesian4() });
     this.shader = new CustomShader({
       uniforms: {
-        u_actif: { type: UniformType.FLOAT, value: 0 }, u_versAvion: { type: UniformType.MAT4, value: this.inverse },
+        u_actif: { type: UniformType.FLOAT, value: 0 }, u_detail: { type: UniformType.FLOAT, value: detail ? 1 : 0 }, u_jour: { type: UniformType.FLOAT, value: 1 }, u_demi: { type: UniformType.FLOAT, value: CATALOGUE[fichier].envergure / 2 }, u_versAvion: { type: UniformType.MAT4, value: this.inverse },
         u_origine: v3(), u_fuselage: v3(), u_queue: { type: UniformType.VEC2, value: new Cartesian2() },
         u_corps: v3(), u_ventre: v3(), u_ligne: { type: UniformType.FLOAT, value: -1 }, u_anneaux: v4(),
         u_couleurQueue: v3(), u_queue2: v3(), u_motif: { type: UniformType.INT, value: 0 }, u_arriere: v4(), u_moteurs: v3(),
@@ -101,8 +134,9 @@ export class Peinture {
   }
 
   /** Juste avant l'image, une fois la caméra à sa place. */
-  avancer(vue: Matrix4, avion: Matrix4): void {
-    if (!this.livree) return;
+  avancer(vue: Matrix4, avion: Matrix4, nuit = 0): void {
+    if (!this.livree && !this.detail) return;
+    if (this.detail) this.shader.setUniform('u_jour', 1 - nuit);
     Matrix4.inverseTransformation(Matrix4.multiplyTransformation(vue, avion, this.inverse), this.inverse);
     this.shader.setUniform('u_versAvion', this.inverse as never);
   }

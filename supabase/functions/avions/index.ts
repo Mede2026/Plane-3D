@@ -18,6 +18,7 @@ async function rpc(nom: string, params: Record<string, unknown>): Promise<Respon
 }
 
 const outils: Outils = {
+  noter: async (j) => void (await rpc('noter_journal', { p_session: j.session, p_version: j.version, p_appareil: j.appareil, p_lignes: j.lignes })),
   reserver: async (p_cle, p_age_max_ms) => (await (await rpc('reserver_avions', { p_cle, p_age_max_ms })).json())[0],
   enregistrer: async (p_cle, p_corps) => void (await rpc('enregistrer_avions', { p_cle, p_corps })),
   lire: async (p_cles) => (await rpc('lire_avions', { p_cles })).json(),

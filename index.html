@@ -50,6 +50,7 @@
     <article id="fiche" class="verre fiche" aria-label="Fiche de l’avion" hidden></article>
     <section id="aeroport" class="verre fiche aeroport" aria-label="Fiche de l’aéroport" hidden></section>
     <section id="endroit" class="verre fiche endroit" aria-label="Météo de l’endroit" hidden></section>
+    <section id="carnet" class="verre fiche carnet" aria-label="Mon carnet" hidden></section>
     <section id="photo" class="verre fiche photo-panneau" aria-label="Prochaine photo" hidden></section>
 
     <div id="echelle" class="echelle">
@@ -63,15 +64,20 @@
       <p class="ici"></p>
       <div class="deux"><button type="button" class="verre bouton" data-a="cote">Autre côté</button><button type="button" class="verre bouton" data-a="sortir">Quitter le hublot</button></div>
     </div>
-    <aside id="legende" class="verre legende" aria-label="Turbulences" hidden><h2>Turbulences</h2><ul></ul><p role="status"></p></aside>
-    <p id="message" class="verre message" role="status" hidden></p>
+    <aside id="legende" class="verre legende" aria-label="Météo sur la carte" hidden>
+      <div class="choix"><button type="button" data-c="pluie">Pluie</button><button type="button" data-c="turb">Turbulences</button></div>
+      <div data-l="pluie"><ul></ul><p role="status"></p><a href="https://www.rainviewer.com/" target="_blank" rel="noopener">Weather data by RainViewer</a></div>
+      <div data-l="turb"><ul></ul><p role="status"></p></div>
+    </aside>
+    <p id="message" class="verre message" role="status" hidden><span></span><button type="button" class="bouton or" hidden></button></p>
+    <section id="relecture" class="verre relecture" aria-label="Vol revu" hidden></section>
 
     <nav class="outils">
       <button type="button" id="btn-photo" class="verre bouton" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z" /><circle cx="12" cy="13" r="3.500" /></svg><span class="long">Prochaine photo</span><span class="bref">Photo</span>
       </button>
       <button type="button" id="btn-demo" class="verre bouton" aria-pressed="false">Démo</button>
-      <button type="button" id="btn-dangers" class="verre bouton rond" aria-pressed="false" aria-label="Voir les turbulences" title="Voir les turbulences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8c3-4 6-4 9 0s6 4 9 0M3 16c3-4 6-4 9 0s6 4 9 0" /></svg></button>
+      <button type="button" id="btn-dangers" class="verre bouton rond" aria-pressed="false" aria-label="Pluie et turbulences" title="Pluie et turbulences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a4.200 4.200 0 0 1 .4-8.400 5.500 5.500 0 0 1 10.500 1.600A3.500 3.500 0 0 1 17.500 15zM8.500 18l-1 2.500M12.500 18l-1 2.500M16.500 18l-1 2.500" /></svg></button>
       <button type="button" id="btn-nuit" class="verre bouton rond" aria-pressed="false" aria-label="Voir de jour ou de nuit" title="Voir de jour ou de nuit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" /></svg></button>
       <button type="button" id="btn-moi" class="verre bouton rond" aria-label="Aller à ma position" title="Aller à ma position">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.500 3.500 3.500 10.700l7.300 2.500 2.500 7.300z" /></svg>
@@ -94,6 +100,12 @@
       <h2>Crédits</h2>
       <dl>
         <dt>Météo</dt><dd>Bulletins METAR publiés par <a href="https://aviationweather.gov" target="_blank" rel="noopener">aviationweather.gov</a> (NOAA), avec les alertes SIGMET et G-AIRMET et les rapports de pilotes (PIREP). Météo d’un endroit : <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.fr" target="_blank" rel="noopener">CC BY 4.0</a>, présentation simplifiée). Ne pas utiliser pour voler.</dd>
+        <dt>Pluie et neige</dt>
+        <dd><a href="https://www.rainviewer.com/" target="_blank" rel="noopener">Weather data by RainViewer</a> : images des radars météo, toutes les 10 minutes.</dd>
+        <dt>Journal de bugs</dt>
+        <dd>Pour réparer les pannes, le site note les erreurs, la vitesse d’affichage, le temps d’ouverture et le modèle d’appareil. Aucune position, aucun nom, aucune recherche. Effacé après 14 jours. <label class="oui-non"><input type="checkbox" id="journal-actif"> Envoyer ces renseignements</label></dd>
+        <dt>Carnet</dt>
+        <dd>Il reste dans ton appareil. Si tu crées un compte, ton courriel et tes avions sont gardés dans la base Supabase du site, visibles par toi seulement.</dd>
         <dt>Positions des avions</dt>
         <dd><a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, usage personnel et non commercial. Les données sont fournies sans garantie : ne pas utiliser pour la navigation. Complété par <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a>, licence <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL 1.0</a>. Positions, trajets habituels et traces : <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), réunis avec les autres sources.</dd>
         <dt>Images satellites</dt>
