@@ -22,6 +22,9 @@ export interface Nouvelles {
 
 /** Page d'accueil : la prochaine photo en grand, la météo et les arrivées de l'aéroport voisin. */
 export class Accueil {
+  private cherche = false;
+  private bouton = '';
+
   constructor(
     private el: HTMLElement,
     private actions: { fermer: () => void; position: () => void; photo: () => void; choisir: (hex: string) => void; aeroport: () => void },
@@ -79,6 +82,12 @@ export class Accueil {
     });
   }
 
+  /** Montre sur le bouton que la position est en train d'être cherchée. */
+  chercher(oui: boolean): void {
+    this.cherche = oui;
+    this.ecrire('.vedette .bouton', oui ? 'Recherche…' : this.bouton);
+  }
+
   dessiner(n: Nouvelles): void {
     if (this.el.hidden) return;
     const h = new Date(n.maintenant).getHours();
@@ -92,8 +101,8 @@ export class Accueil {
     this.ecrire('.vers', p ? `Regarde vers ${cotes(p.directionDeg)}, à ${Math.round(p.hauteurDeg)}° de haut. Il passera à ${nb.format(p.distanceM / 1000)}\u00a0km.`
       : n.lieu ? 'La liste se met à jour toute seule.' : 'Donne ta position : tu sauras quel avion passe au-dessus de toi, et à quelle heure. Elle reste dans ton appareil.');
     const b = this.q<HTMLButtonElement>('.vedette .bouton');
-    const texte = p ? 'Voir où il est' : n.lieu ? 'Actualiser ma position' : 'Utiliser ma position';
-    if (b.textContent !== texte) b.textContent = texte;
+    this.bouton = p ? 'Voir où il est' : n.lieu ? 'Actualiser ma position' : 'Utiliser ma position';
+    this.chercher(this.cherche && !p);
     b.onclick = p ? this.actions.photo : this.actions.position;
     this.q('.ensuite').hidden = !n.suivants.length;
     this.liste(this.q('.ensuite'), n.suivants.slice(0, 2).map((x) => ({ hex: x.releve.hex, textes: [heureExacte(x.quandMs).slice(0, 5), nom(x), `${nb.format(x.distanceM / 1000)} km`] })));

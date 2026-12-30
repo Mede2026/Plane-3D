@@ -82,7 +82,7 @@ export class PanneauEndroit {
     const c = this.ciel;
     if (c === 'attente') return '<p class="attend">Lecture de la météo…</p>';
     if (c === 'erreur') {
-      return `<p class="attend">${secours ? `La prévision ne répond pas. Mesure de l’aéroport le plus proche :<br><b>${net(secours)}</b>` : 'La météo ne répond pas en ce moment.'}</p><button type="button" class="bouton voir" data-a="essai">Réessayer</button>`;
+      return `<p class="attend">${secours ? `La prévision ne répond pas. Mesure de l’aéroport le plus proche :<br><b>${net(secours)}</b>` : 'La météo ne répond pas en ce moment.'}</p><button type="button" class="bouton voir" data-a="essai">Réessayer</button>`;
     }
     const { texte, symbole } = lireCode(c.code, c.jour);
     // Heure de l'endroit touché, pas celle de l'appareil.

@@ -68,7 +68,7 @@ Le train, les volets, les phares et les freins ne sont **pas transmis** par les 
 
 ## Mettre en ligne
 
-GitHub Pages héberge le site. Supabase héberge le **proxy** : un petit relais entre le site et adsb.fi (complété par adsb.lol),
+Le site est en ligne sur **https://plane-3d.pages.dev** (Cloudflare Pages). Supabase héberge le **proxy** : un petit relais entre le site et adsb.fi (complété par adsb.lol),
 qui garde les réponses en cache pour que tous les visiteurs partagent les mêmes requêtes.
 
 ### 1. Supabase
@@ -79,17 +79,26 @@ Crée un projet sur [supabase.com](https://supabase.com), puis :
 npx supabase login
 npx supabase link --project-ref TON_PROJET
 npx supabase db push
-npx supabase secrets set ORIGINES_PERMISES=https://TON_COMPTE.github.io
+npx supabase secrets set ORIGINES_PERMISES=https://TON_PROJET.pages.dev
 npx supabase functions deploy avions
 ```
 
-`ORIGINES_PERMISES` est l'adresse du site **sans** le nom du dépôt et sans `/` à la fin.
+`ORIGINES_PERMISES` est l'adresse du site **sans** `/` à la fin, et sans le nom du dépôt sur GitHub Pages.
 Pour en mettre plusieurs, sépare-les par une virgule.
 
 La fonction lit la clé secrète nommée `default` du projet. Si elle répond « Erreur interne »,
 vérifie que cette clé existe dans **Settings > API Keys**.
 
-### 2. GitHub Pages
+### 2. Cloudflare Pages
+
+```bash
+VITE_PROXY_AVIONS=https://TON_PROJET.supabase.co/functions/v1/avions npm run build
+npx wrangler pages deploy dist --project-name plane-3d --branch gh-pages
+```
+
+Le projet n'est pas relié à GitHub : une nouvelle version est en ligne seulement quand on envoie `dist`.
+
+### Autre choix : GitHub Pages
 
 1. Dans le dépôt : **Settings > Pages > Source > GitHub Actions**.
 2. Dans **Settings > Secrets and variables > Actions > Variables**, ajoute `VITE_PROXY_AVIONS` avec la valeur

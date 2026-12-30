@@ -20,7 +20,7 @@ const outils: Outils = {
   bloquer: async (p_ms) => void (await rpc('bloquer_avions', { p_ms })),
   appeler: (url, delai = 6000) => fetch(url, { signal: AbortSignal.timeout(delai) }),
   dormir: (ms) => new Promise((r) => setTimeout(r, ms)),
-  origines: (Deno.env.get('ORIGINES_PERMISES') ?? 'https://mede2026.github.io,http://localhost:5173').split(',').map((s) => s.trim()),
+  origines: (Deno.env.get('ORIGINES_PERMISES') ?? 'https://mede2026.github.io,https://plane-3d.pages.dev,http://localhost:5173').split(',').map((s) => s.trim()),
 };
 
 Deno.serve(async (req) => {

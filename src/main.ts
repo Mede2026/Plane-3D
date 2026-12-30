@@ -25,6 +25,7 @@ import { Ombres } from './carte/ombres';
 import { Route } from './carte/route';
 import { Poursuite } from './carte/poursuite';
 import { Demo } from './donnees/demo';
+import { confirmer, trouverPosition } from './donnees/position';
 import { resumerCourt, SuiviMeteo, resumer } from './donnees/meteo';
 import { Interrogation, type Statut } from './donnees/interrogation';
 import { COULEURS, SECOUE, SuiviDangers } from './donnees/dangers';
@@ -262,7 +263,7 @@ async function lancer(): Promise<void> {
   };
   const accueil = new Accueil($('accueil'), {
     fermer: () => montrerAccueil(false),
-    position: () => maPosition(false),
+    position: () => void maPosition(false),
     photo: () => montrerPhoto(true),
     choisir: (hex) => void allerVers(hex),
     aeroport: () => montrerAeroport(voisin),
@@ -336,12 +337,12 @@ async function lancer(): Promise<void> {
     montrerPhoto(false);
   });
   let effacer: ReturnType<typeof setTimeout>;
-  const dire = (texte: string) => {
+  const dire = (texte: string, dureeMs = 5000) => {
     const m = $('message');
     m.textContent = texte;
     m.hidden = false;
     clearTimeout(effacer);
-    effacer = setTimeout(() => (m.hidden = true), 5000);
+    effacer = setTimeout(() => (m.hidden = true), dureeMs);
   };
   // Automatique → l'inverse du moment → automatique.
   $('btn-nuit').onclick = () => {
@@ -367,28 +368,34 @@ async function lancer(): Promise<void> {
   };
   $('legende').querySelector('ul')!.innerHTML = ([['legere', 'Légère'], ['moderee', 'Modérée'], ['forte', 'Forte'], ['orage', 'Orages']] as const).map(([c, t]) => `<li style="--teinte:${COULEURS[c]}">${t}</li>`).join('');
   // La position sert seulement à placer la caméra : elle reste dans l'appareil.
-  $('btn-moi').onclick = () => maPosition(true);
-  const maPosition = (bouger: boolean) => {
-    if (!navigator.geolocation) return dire('Ton navigateur ne donne pas ta position.');
-    dire('Recherche de ta position…');
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        $('message').hidden = true;
-        moi = { lat: coords.latitude, lon: coords.longitude };
-        // La même position sert à prédire la prochaine photo.
-        photo.retenir(moi);
-        if (!bouger) return;
-        $('accueil').hidden = true;
-        fermerEndroit();
-        quitterHublot();
-        poursuite.arreter();
-        fiche.suivi(false);
-        const sol = Cartesian3.fromDegrees(moi.lon, moi.lat, reperes.altitude(moi));
-        scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 2.2, offset: new HeadingPitchRange(0, CMath.toRadians(-50), 14_000) });
-      },
-      (e) => dire(e.code === 1 ? 'Position refusée. Permets-la dans les réglages de Safari pour ce site.' : 'Position introuvable. Réessaie dans un instant.'),
-      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 60_000 },
-    );
+  $('btn-moi').onclick = () => void maPosition(true);
+  let recherche = 0;
+  const maPosition = async (bouger: boolean) => {
+    const numero = ++recherche;
+    accueil.chercher(true);
+    dire('Recherche de ta position…', 30_000);
+    try {
+      const { lat, lon, precisionM } = await trouverPosition();
+      // Un nouvel appui a remplacé cette recherche.
+      if (numero !== recherche) return;
+      moi = { lat, lon };
+      // La même position sert à prédire la prochaine photo.
+      photo.retenir(moi);
+      prochaineUi = 0;
+      dire(`${confirmer(precisionM)}${bouger || photo.prochain ? '' : ' Aucun avion ne vient vers toi pour l’instant.'}`);
+      if (!bouger) return;
+      montrerAccueil(false);
+      fermerEndroit();
+      quitterHublot();
+      poursuite.arreter();
+      fiche.suivi(false);
+      const sol = Cartesian3.fromDegrees(lon, lat, reperes.altitude(moi));
+      scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 2.2, offset: new HeadingPitchRange(0, CMath.toRadians(-50), 14_000) });
+    } catch (e) {
+      if (numero === recherche) dire((e as Error).message, 10_000);
+    } finally {
+      if (numero === recherche) accueil.chercher(false);
+    }
   };
   $('btn-credits').onclick = () => $<HTMLDialogElement>('credits').showModal();
 

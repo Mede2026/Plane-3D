@@ -1,3 +1,4 @@
+import { confirmer, trouverPosition } from '../donnees/position';
 import type { Flotte } from '../mouvement/flotte';
 import { ecart } from '../mouvement/angles';
 import { type Contexte, FIABLE_S, type Lieu, type Passage, prevoir, situer } from '../mouvement/passages';
@@ -57,7 +58,7 @@ export class PanneauPhoto {
       <div class="deux"><button type="button" class="bouton" data-a="gps">Ma position</button><button type="button" class="bouton" data-a="carte">Sur la carte</button></div>`;
     this.corps = el.querySelector('.corps')!;
     el.querySelector<HTMLButtonElement>('.fermer')!.onclick = actions.fermer;
-    el.querySelector<HTMLButtonElement>('[data-a=gps]')!.onclick = () => this.gps();
+    el.querySelector<HTMLButtonElement>('[data-a=gps]')!.onclick = () => void this.gps();
     el.querySelector<HTMLButtonElement>('[data-a=carte]')!.onclick = () => this.activerPlacement(!this.placement);
   }
 
@@ -105,14 +106,16 @@ export class PanneauPhoto {
     this.dessiner();
   }
 
-  private gps(): void {
-    if (!navigator.geolocation) return this.note('Ton navigateur ne donne pas la position. Choisis-la sur la carte.');
+  private async gps(): Promise<void> {
+    this.activerPlacement(false);
     this.note('Recherche de ta position…');
-    navigator.geolocation.getCurrentPosition(
-      (p) => this.fixer({ lat: p.coords.latitude, lon: p.coords.longitude }),
-      () => this.note('Position refusée ou introuvable. Choisis-la sur la carte.'),
-      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 60_000 },
-    );
+    try {
+      const { lat, lon, precisionM } = await trouverPosition();
+      this.fixer({ lat, lon });
+      this.note(confirmer(precisionM));
+    } catch (e) {
+      this.note((e as Error).message);
+    }
   }
 
   fixer(l: Lieu): void {
