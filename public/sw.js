@@ -3,6 +3,9 @@ const CACHE = `plane3d-${new URL(location.href).searchParams.get('v')}`;
 const BASE = new URL('./', location.href).pathname;
 const GARDES = ['models/', 'assets/', 'cesium/'].map((d) => BASE + d);
 
+// Pendant une mise en ligne, Cloudflare peut répondre l'accueil (HTML) à la place d'un fichier : ne jamais garder cette copie.
+const page = (r) => (r.headers.get('content-type') ?? '').includes('text/html');
+
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
   const nettoyer = async () => {
@@ -17,10 +20,10 @@ self.addEventListener('fetch', (e) => {
   const repondre = async () => {
     const cache = await caches.open(CACHE);
     const connu = await cache.match(e.request);
-    if (connu) return connu;
+    if (connu && !page(connu)) return connu;
     const rep = await fetch(e.request);
     // Mémoire pleine : le site continue normalement.
-    if (rep.status === 200) {
+    if (rep.status === 200 && !page(rep)) {
       const copie = rep.clone();
       const garder = async () => {
         await cache.put(e.request, copie);
