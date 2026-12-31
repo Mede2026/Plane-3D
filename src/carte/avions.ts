@@ -10,7 +10,7 @@ import { MOBILE } from './carte';
 import { couleur } from './couleurs';
 import { Icones } from './icones';
 import { Animateur } from './animateur';
-import { CATALOGUE, type ChoixModele, type FicheModele, choisirModele } from './modeles';
+import { CATALOGUE, type ChoixModele, type FicheModele, adresseModele, choisirModele } from './modeles';
 import { type Livree, choisirLivree } from './livrees';
 import { Peinture } from './peinture';
 import { type Rarete, rarete } from '../donnees/rares';
@@ -128,7 +128,7 @@ export class CoucheAvions {
 
   private async creerModele(url: string): Promise<Model> {
     const m = await Model.fromGltfAsync({
-      url: `${import.meta.env.BASE_URL}models/${url}.glb`,
+      url: adresseModele(url),
       minimumPixelSize: TAILLE_MIN,
       show: false,
       allowPicking: false,
@@ -146,7 +146,7 @@ export class CoucheAvions {
     this.enRoute.add(url);
     this.creerModele(url)
       .then(
-        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche), peinture: new Peinture(modele, url.split('/')[1], url.startsWith('detaille')) }),
+        (modele) => this.libres.push({ url, modele, animateur: new Animateur(modele, fiche), peinture: new Peinture(modele, url.split('/')[1]) }),
         (e) => {
           this.echecs.set(url, (this.echecs.get(url) ?? 0) + 1);
           console.warn(`Modèle illisible : ${url}`, e);
@@ -354,7 +354,7 @@ export class CoucheAvions {
     this.icones.placer(v.icone, this.scene.camera, v.repere, position, v.cap, tailleIcone(v.distance) * (choisi ? 1.4 : v.rare ? 1.25 : gare ? 0.6 : 1), teinte, v.rare !== null);
 
     Matrix4.fromTranslationQuaternionRotationScale(position, Transforms.headingPitchRollQuaternion(position, hpr), UN, v.matrice);
-    v.pion?.peinture.choisir(v.livree);
+    v.pion?.peinture.choisir(v.livree, avion.etat!.releve.immatriculation);
     if (v.pion) this.poserModele(v.pion, v, op * v.melange);
     if (v.attente) this.poserModele(v.attente, v, 0.004);
     if (v.etiquette.show) {

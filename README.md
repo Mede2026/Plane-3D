@@ -67,9 +67,12 @@ De loin, tous les avions sont des icônes. Chaque modèle est téléchargé seul
 Pour ajouter ou remplacer des modèles :
 
 1. Mets les originaux dans un dossier, avec les sous-dossiers `avions-glb-leger`, `avions-glb` et `sol-et-effets`.
-2. `node scripts/optimiser-modeles.mjs CE_DOSSIER` : compresse les fichiers (deux fois plus légers, même forme). La série légère est aussi regroupée : environ 78 pièces à dessiner par avion au lieu de 126.
+2. `node scripts/optimiser-modeles.mjs CE_DOSSIER` : compresse les fichiers et leurs images (WebP), et regroupe les pièces : environ 80 à dessiner par avion au lieu de 135. L'immatriculation inventée est effacée des images : le site écrit la vraie.
 3. `npm run catalogue` : note les dimensions et les animations **présentes** dans chaque fichier.
-4. Ajoute le code du type (ex. `A20N`) dans `src/carte/modeles.ts`.
+4. Ajoute le code du type (ex. `A20N`) dans `src/carte/modeles.ts`, et augmente `EDITION` : sinon les navigateurs gardent les anciens fichiers.
+5. `node scripts/creer-peinture.mjs` puis `node scripts/creer-ombres.mjs`.
+
+Le nom de la compagnie, ses couleurs et l'immatriculation sont peints par le site (`src/carte/peinture.ts`, `src/carte/livrees.ts`), sans les logos.
 
 Le train, les volets, les phares et les freins ne sont **pas transmis** par les avions. Le site les déduit de la hauteur et de la vitesse (`src/mouvement/phases.ts`).
 

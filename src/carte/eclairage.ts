@@ -22,8 +22,8 @@ czm_material czm_getMaterial(czm_materialInput entree) {
   float lumiere = puissance * cone * smoothstep(420.0, 60.0, d);
   float halo = puissance * 0.35 * smoothstep(38.0, 4.0, d);
   lumiere = clamp(lumiere + halo, 0.0, 1.0);
-  m.diffuse = mix(vec3(0.012, 0.022, 0.045), vec3(1.0, 0.93, 0.78), lumiere * 0.75);
-  m.alpha = nuit * mix(0.68, 0.15, lumiere);
+  m.diffuse = mix(vec3(0.016, 0.03, 0.062), vec3(1.0, 0.93, 0.78), lumiere * 0.75);
+  m.alpha = nuit * mix(0.54, 0.12, lumiere);
   return m;
 }`;
 
@@ -67,9 +67,9 @@ export class Eclairage {
     const actif = n > 0;
     // Le jour, aucun calcul de plus sur le sol.
     if (actif !== (scene.globe.material === this.sol)) scene.globe.material = actif ? this.sol : (undefined as unknown as Material);
-    scene.skyAtmosphere!.brightnessShift = melanger(this.jour.ciel, -0.72, n);
-    scene.globe.atmosphereBrightnessShift = melanger(this.jour.air, -0.75, n);
-    (scene.light as DirectionalLight).intensity = melanger(this.jour.lumiere * (1 - 0.3 * this.couvert), 0.55, n);
+    scene.skyAtmosphere!.brightnessShift = melanger(this.jour.ciel, -0.58, n);
+    scene.globe.atmosphereBrightnessShift = melanger(this.jour.air, -0.62, n);
+    (scene.light as DirectionalLight).intensity = melanger(this.jour.lumiere * (1 - 0.3 * this.couvert), 0.7, n);
     if (actif) this.viser(n);
   }
 

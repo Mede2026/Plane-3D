@@ -2,6 +2,8 @@
 export interface Livree {
   nom: string;
   corps: string;
+  /** Couleur du nom écrit sur le fuselage, si ce n'est pas celle de la queue. */
+  titre?: string;
   /** Dessous du fuselage, jusqu'à cette part de sa hauteur. */
   ventre?: string;
   ligne?: number;
@@ -16,7 +18,7 @@ export interface Livree {
   anneaux?: string;
 }
 
-const BLANC = '#f4f5f6';
+export const BLANC = '#f4f5f6';
 const L = (nom: string, queue: string, plus: Partial<Livree> = {}): Livree => ({ nom, corps: BLANC, queue, ...plus });
 
 /** Trois premières lettres de l'indicatif (code OACI de la compagnie). */

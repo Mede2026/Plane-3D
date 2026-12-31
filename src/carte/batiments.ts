@@ -37,7 +37,7 @@ czm_material czm_getMaterial(czm_materialInput entree) {
     mur = mix(mur, vec3(0.20, 0.25, 0.31), vitre * 0.75);
     lueur = vec3(1.0, 0.78, 0.46) * vitre * allumee * nuit * 1.25;
   } else mur = mix(vec3(0.50, 0.50, 0.49), vec3(0.66, 0.65, 0.63), h);
-  m.diffuse = mur * mix(1.0, 0.16, nuit);
+  m.diffuse = mur * mix(1.0, 0.27, nuit);
   m.emission = lueur;
   m.specular = 0.0;
   return m;

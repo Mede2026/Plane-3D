@@ -1,6 +1,10 @@
 import catalogue from './catalogue.json';
 import type { Releve } from '../donnees/types';
 
+/** À changer quand les modèles changent : les navigateurs gardent longtemps les anciens fichiers. */
+const EDITION = 2;
+export const adresseModele = (chemin: string) => `${import.meta.env.BASE_URL}models/${chemin}.glb?e=${EDITION}`;
+
 export interface FicheModele {
   nom: string;
   longueur: number;

@@ -350,7 +350,7 @@ async function lancer(): Promise<void> {
     fiche.suivi(false);
     boucle.arreter();
     const r = v.avion.etat?.releve;
-    relecture = new scenes.SceneRelecture(scene, $('relecture'), { nom: r?.indicatif ?? r?.immatriculation ?? '', choix: v.choix, livree: v.livree }, points, quitterRelecture);
+    relecture = new scenes.SceneRelecture(scene, $('relecture'), { nom: r?.indicatif ?? r?.immatriculation ?? '', choix: v.choix, livree: v.livree, immatriculation: r?.immatriculation }, points, quitterRelecture);
     couche.cachee = true;
     chemin.montrer(false);
     document.body.classList.add('en-relecture');

@@ -8,14 +8,14 @@ import { Animateur } from './animateur';
 import type { Visuel } from './avions';
 import type { PointVu } from './chemin';
 import { couleur } from './couleurs';
-import { CATALOGUE, type ChoixModele } from './modeles';
+import { CATALOGUE, adresseModele, type ChoixModele } from './modeles';
 import type { Livree } from './livrees';
 import { Peinture } from './peinture';
 
 export const VITESSES = [1, 5, 20, 60, 200];
 const nb = new Intl.NumberFormat('fr-CA', { maximumFractionDigits: 0 });
 
-export interface AvionRevu { nom: string; choix: ChoixModele | null; livree: Livree | null }
+export interface AvionRevu { nom: string; choix: ChoixModele | null; livree: Livree | null; immatriculation?: string | null }
 
 /** Revoit un vol en 3D depuis son décollage, à la vitesse choisie. */
 export class SceneRelecture {
@@ -55,7 +55,7 @@ export class SceneRelecture {
     })) as Primitive;
     this.peindre = () => this.pion?.modele.show && this.pion.peinture.avancer(scene.camera.viewMatrix, this.visuel.matrice);
     scene.preRender.addEventListener(this.peindre);
-    void this.charger(choix.fichier);
+    void this.charger(choix.fichier, avion.immatriculation ?? null);
 
     el.innerHTML = `
       <header><div><h2></h2><p class="modele"></p></div><button type="button" class="fermer" aria-label="Quitter le vol revu"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
@@ -82,14 +82,14 @@ export class SceneRelecture {
     this.placer(0);
   }
 
-  private async charger(fichier: string): Promise<void> {
+  private async charger(fichier: string, immatriculation: string | null): Promise<void> {
     try {
-      const url = `${import.meta.env.BASE_URL}models/detaille/${fichier}.glb`;
+      const url = adresseModele(`detaille/${fichier}`);
       const modele = await Model.fromGltfAsync({ url, minimumPixelSize: 38, allowPicking: false, environmentMapOptions: { enabled: false } } as Parameters<typeof Model.fromGltfAsync>[0]);
       if (this.ferme) return void modele.destroy();
       this.scene.primitives.add(modele);
-      this.pion = { modele, animateur: new Animateur(modele, CATALOGUE[fichier]), peinture: new Peinture(modele, fichier, true) };
-      this.pion.peinture.choisir(this.visuel.livree);
+      this.pion = { modele, animateur: new Animateur(modele, CATALOGUE[fichier]), peinture: new Peinture(modele, fichier) };
+      this.pion.peinture.choisir(this.visuel.livree, immatriculation);
     } catch (e) {
       console.warn('Modèle illisible', e);
     }

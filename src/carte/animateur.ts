@@ -69,7 +69,8 @@ export class Animateur {
   appliquer(c: Commandes): void {
     this.montrer('train', this.fiche.trainCache, c.train > 0);
     this.montrer('phares', ['phares', 'phare_roulage'], c.phares > 0);
-    this.montrer('logo', ['logo'], c.logo > 0);
+    // La peinture éclaire elle-même la dérive (peinture.ts).
+    this.montrer('logo', ['logo'], false);
     this.montrer('hublots', ['hublots_nuit'], c.hublots > 0);
     this.montrer('portes', ['ouverture_portes', 'ouverture_soutes'], c.portes > 0);
     for (const [cle, nom, duree, repos] of POSES) this.placer(nom, (c[cle] as number) * duree, duree, repos * duree);
