@@ -42,7 +42,7 @@ export class PanneauPhoto {
     private el: HTMLElement,
     private flotte: Flotte,
     private altitude: (l: Lieu) => number,
-    private actions: { choisir: (hex: string) => void; fermer: () => void; placer: (actif: boolean) => void; lieu: (l: Lieu) => void; voir: () => void },
+    private actions: { choisir: (hex: string) => void; fermer: () => void; placer: (actif: boolean) => void; lieu: (l: Lieu) => void; voir: () => void; viser: () => void },
   ) {
     try {
       const l = JSON.parse(localStorage.getItem(CLE) ?? 'null');
@@ -55,9 +55,11 @@ export class PanneauPhoto {
         <button type="button" class="fermer" aria-label="Fermer"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button></header>
       <div class="corps"></div>
       <p class="note" hidden></p>
-      <div class="deux"><button type="button" class="bouton" data-a="gps">Ma position</button><button type="button" class="bouton" data-a="carte">Sur la carte</button></div>`;
+      <div class="deux"><button type="button" class="bouton" data-a="gps">Ma position</button><button type="button" class="bouton" data-a="carte">Sur la carte</button></div>
+      <button type="button" class="bouton viser">Viser le ciel avec la caméra</button>`;
     this.corps = el.querySelector('.corps')!;
     el.querySelector<HTMLButtonElement>('.fermer')!.onclick = actions.fermer;
+    el.querySelector<HTMLButtonElement>('.viser')!.onclick = actions.viser;
     el.querySelector<HTMLButtonElement>('[data-a=gps]')!.onclick = () => void this.gps();
     el.querySelector<HTMLButtonElement>('[data-a=carte]')!.onclick = () => this.activerPlacement(!this.placement);
   }
@@ -144,7 +146,7 @@ export class PanneauPhoto {
   }
 
   /** Écart entre le nord vrai et le nord magnétique, lu dans les avions qui transmettent les deux caps. */
-  private declinaison(): number | null {
+  declinaison(): number | null {
     const l: number[] = [];
     for (const a of this.flotte.avions.values()) {
       const r = a.traj.dernier;

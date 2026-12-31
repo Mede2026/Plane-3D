@@ -37,10 +37,17 @@ const ecrire = (cle: string, v: unknown) => {
 const MESSAGES: [RegExp, string][] = [
   [/invalid login/i, 'Courriel ou mot de passe incorrect.'],
   [/already registered|already been registered|user_already_exists/i, 'Ce courriel a déjà un compte : choisis « Se connecter ».'],
+  [/not.?authorized/i, 'Le courriel ne peut pas partir : le service gratuit écrit seulement à l’équipe du site.'],
+  [/same.?password|different from the old/i, 'Choisis un mot de passe différent de l’ancien.'],
   [/password/i, 'Mot de passe trop court ou trop simple : 8 caractères ou plus.'],
+  [/rate|too many|security purposes/i, 'Trop d’essais. Attends un peu avant de recommencer.'],
   [/email/i, 'Ce courriel n’est pas valide.'],
-  [/rate|too many/i, 'Trop d’essais. Attends une minute.'],
 ];
+
+async function refus(rep: Response, defaut: string): Promise<string> {
+  const j = (await rep.json().catch(() => ({}))) as { error_code?: string; msg?: string };
+  return MESSAGES.find(([re]) => re.test(`${j.error_code ?? ''} ${j.msg ?? ''}`))?.[1] ?? defaut;
+}
 
 /** Réunit deux carnets : on garde la première fois où l'avion a été vu, et la photo si l'un des deux l'a. */
 export function reunir(a: Vu[], b: Vu[]): Vu[] {
@@ -63,6 +70,8 @@ export class Carnet {
   copieMs: number | null = null;
   /** La dernière copie a échoué (pas d'Internet, serveur arrêté). */
   panne = false;
+  /** Session ouverte par le lien « mot de passe oublié », en attendant le nouveau mot de passe. */
+  retour: Session | null = null;
   /** Le serveur a mis fin à la session : il faut se reconnecter. */
   expiree = false;
 
@@ -170,6 +179,45 @@ export class Carnet {
     this.garder();
     await this.synchroniser();
     return cree;
+  }
+
+  /** Envoie le courriel « mot de passe oublié ». Le serveur répond pareil si le compte n'existe pas. */
+  async oublie(courriel: string): Promise<void> {
+    const rep = await this.demander(`/auth/v1/recover?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { method: 'POST', body: JSON.stringify({ email: courriel.trim() }) })
+      .catch(() => Promise.reject(new Error('Pas de réponse. Vérifie ta connexion Internet.')));
+    if (!rep.ok) throw new Error(await refus(rep, 'Le courriel n’est pas parti. Réessaie plus tard.'));
+  }
+
+  /**
+   * La personne revient du lien reçu par courriel : ouvre sa session et demande un nouveau mot de passe.
+   * Les jetons sont retirés de l'adresse tout de suite. Renvoie un message d'erreur, ou `null`.
+   */
+  revenir(): string | null {
+    const h = new URLSearchParams(location.hash.slice(1));
+    if (!h.has('access_token') && !h.has('error_code')) return null;
+    history.replaceState(null, '', location.pathname + location.search);
+    const [jeton, suite] = [h.get('access_token'), h.get('refresh_token')];
+    if (h.get('type') !== 'recovery' || !jeton || !suite) return h.has('error_code') ? 'Ce lien a expiré ou a déjà servi. Demande un nouveau courriel.' : null;
+    this.retour = { jeton, suite, finMs: Date.now() + Number(h.get('expires_in') ?? 3600) * 1000, courriel: '' };
+    return null;
+  }
+
+  /** Enregistre le nouveau mot de passe, puis connecte la personne. */
+  async changer(motDePasse: string): Promise<void> {
+    if (motDePasse.length < 8) throw new Error('Choisis un mot de passe de 8 caractères ou plus.');
+    const { retour } = this;
+    if (!retour) throw new Error('Ce lien a expiré. Demande un nouveau courriel.');
+    const rep = await this.demander('/auth/v1/user', { method: 'PUT', jeton: retour.jeton, body: JSON.stringify({ password: motDePasse }) })
+      .catch(() => Promise.reject(new Error('Pas de réponse. Vérifie ta connexion Internet.')));
+    if (!rep.ok) throw new Error(await refus(rep, 'Ce lien a expiré. Demande un nouveau courriel.'));
+    this.session = { ...retour, courriel: ((await rep.json()) as { email?: string }).email ?? '' };
+    this.retour = null;
+    this.expiree = false;
+    ecrire(SESSION, this.session);
+    this.aEnvoyer = new Set(this.vus.map((v) => v.hex));
+    this.effaces = [];
+    this.garder();
+    await this.synchroniser();
   }
 
   /** Ferme la session. Le carnet en ligne reste ; celui de l'appareil est vidé, au cas où il est partagé. */

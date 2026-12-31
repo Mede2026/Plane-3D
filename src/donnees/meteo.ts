@@ -24,6 +24,8 @@ export interface Bulletin {
   verglas: boolean;
   /** Part du ciel couverte, de 0 à 1. */
   couvert: number;
+  /** Couches de nuages : base en mètres au-dessus de l'aéroport, part du ciel couverte. */
+  nuages: { baseM: number; part: number; orage: boolean }[];
   /** Mètres au-dessus de l'aéroport. */
   plafondM: number | null;
   /** Pression au niveau de la mer, en hPa : corrige l'altitude des avions. */
@@ -37,7 +39,7 @@ const PHENOMENE = /^([-+])?(VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?((?:DZ|RA|SN|SG|IC|PL|
 export function lireMetar(brut: string): Omit<Bulletin, 'aeroport' | 'lat' | 'lon' | 'quandMs'> {
   const b = {
     brut, temperature: null as number | null, ventDe: null as number | null, ventKt: 0, rafalesKt: null as number | null,
-    visibiliteKm: null as number | null, pluie: 0, neige: 0, orage: false, brouillard: false, verglas: false, couvert: 0, plafondM: null as number | null, pressionHpa: null as number | null,
+    visibiliteKm: null as number | null, pluie: 0, neige: 0, orage: false, brouillard: false, verglas: false, couvert: 0, nuages: [] as Bulletin['nuages'], plafondM: null as number | null, pressionHpa: null as number | null,
   };
   const mots = brut.split(/\s+RMK\b/)[0].split(/\s+/).slice(1);
   mots.forEach((mot, i) => {
@@ -53,8 +55,9 @@ export function lireMetar(brut: string): Omit<Bulletin, 'aeroport' | 'lat' | 'lo
       b.temperature = Number(m[1].replace('M', '-')) || 0;
     } else if ((m = mot.match(/^([AQ])(\d{4})$/))) {
       b.pressionHpa = m[1] === 'Q' ? Number(m[2]) : (Number(m[2]) / 100) * 33.8639;
-    } else if ((m = mot.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3})/))) {
+    } else if ((m = mot.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3})(CB|TCU)?/))) {
       b.couvert = Math.max(b.couvert, COUVERT[m[1]]);
+      b.nuages.push({ baseM: Number(m[2]) * 30.48, part: COUVERT[m[1]], orage: m[3] === 'CB' });
       if (COUVERT[m[1]] >= 0.75) b.plafondM = Math.min(b.plafondM ?? Infinity, Number(m[2]) * 30.48);
     } else if ((m = mot.match(PHENOMENE)) && (m[3] || m[4])) {
       // VC = dans les environs, pas à l'aéroport.

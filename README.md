@@ -51,6 +51,8 @@ Ajoute `?fps` à l'adresse pour voir la fluidité : `http://localhost:5173/?demo
 | Le radar de pluie | `src/carte/radar.ts` |
 | Le vol revu en 3D | `src/mouvement/relecture.ts`, `src/carte/relecture.ts` |
 | Le carnet et son compte | `src/donnees/carnet.ts`, `src/interface/carnet.ts`, `src/interface/compte.ts` |
+| Les nuages en 3D et le coucher de soleil | `src/carte/ciel.ts` |
+| Viser le ciel avec la caméra | `src/mouvement/viser.ts`, `src/interface/viseur.ts` |
 | La piste en service, où se placer | `src/mouvement/service.ts` |
 | Le journal de bugs | `src/donnees/bugs.ts` |
 | L'accueil, le tableau d'un aéroport | `src/interface/accueil.ts`, `src/interface/aeroport.ts` |
@@ -148,6 +150,9 @@ Le point de départ est dans `src/config.ts`. Après un changement dans `supabas
 - La piste en service est déduite des avions vus, sinon du vent. L'endroit proposé pour la photo est un calcul : vérifie qu'il est public et permis.
 - Le vol revu passe par les points reçus ; entre deux points, le mouvement est calculé.
 - Le compte du carnet est facultatif. Il est partagé avec le jeu Wordle-fr (même projet Supabase). Chacun ne lit que son carnet.
+- « Mot de passe oublié » envoie un courriel par Supabase. Son service gratuit écrit **seulement aux membres de l'équipe du projet**, quelques fois par heure : pour les autres comptes, il faut brancher un service de courriel (Authentication > Emails > SMTP). Pour que le lien revienne ici et non à Wordle-fr, ajouter l'adresse du site dans Authentication > URL Configuration > Redirect URLs.
+- Les nuages en 3D viennent du bulletin de l'aéroport le plus proche : hauteur de la base et part du ciel couverte. Leur forme, leur épaisseur et leur place exacte sont inventées. Ils s'affichent quand on suit un avion ou qu'on regarde l'horizon, jamais d'en haut ni pendant un vol revu. Ils se coupent dans la légende météo.
+- « Viser le ciel » place les noms avec la boussole de l'appareil, qui se trompe souvent de 5 à 15 degrés, surtout près du métal. Glisser le doigt corrige. Le champ de vision de la caméra est supposé (62 degrés) : vers les bords, un nom peut être un peu décalé. L'image et la position ne quittent pas l'appareil.
 - Le journal de bugs envoie les pannes et la fluidité à Supabase, sans position, sans courriel et sans compte. Effacé après 14 jours. Il se coupe dans « Tous les crédits ».
 - Ne pas utiliser pour la navigation.
 

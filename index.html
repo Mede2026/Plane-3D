@@ -67,17 +67,19 @@
       <div class="deux"><button type="button" class="verre bouton" data-a="cote">Autre côté</button><button type="button" class="verre bouton" data-a="sortir">Quitter le hublot</button></div>
     </div>
     <aside id="legende" class="verre legende" aria-label="Météo sur la carte" hidden>
-      <div class="choix"><button type="button" data-c="pluie">Pluie</button><button type="button" data-c="turb">Turbulences</button></div>
+      <div class="choix"><button type="button" data-c="pluie">Pluie</button><button type="button" data-c="turb">Turbulences</button><button type="button" data-c="nuages">Nuages 3D</button></div>
       <div data-l="pluie"><ul></ul><p role="status"></p><a href="https://www.rainviewer.com/" target="_blank" rel="noopener">Weather data by RainViewer</a></div>
       <div data-l="turb"><ul></ul><p role="status"></p></div>
     </aside>
     <p id="message" class="verre message" role="status" hidden><span></span><button type="button" class="bouton or" hidden></button></p>
+    <section id="viseur" class="viseur" aria-label="Viser le ciel" hidden></section>
     <section id="relecture" class="verre relecture" aria-label="Vol revu" hidden></section>
 
     <nav class="outils">
       <button type="button" id="btn-photo" class="verre bouton" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z" /><circle cx="12" cy="13" r="3.500" /></svg><span class="long">Prochaine photo</span><span class="bref">Photo</span>
       </button>
+      <button type="button" id="btn-viser" class="verre bouton rond" aria-label="Viser le ciel avec la caméra" title="Viser le ciel avec la caméra"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5.500A1.500 1.500 0 0 1 5.500 4H8M16 4h2.500A1.500 1.500 0 0 1 20 5.500V8M20 16v2.500a1.500 1.500 0 0 1-1.500 1.500H16M8 20H5.500A1.500 1.500 0 0 1 4 18.500V16" /><path d="M12 7.500c.6 0 1 .8 1 1.800v1.500l4 2.400v1.300l-4-1.100v2l1.300 1v.9L12 16.700l-2.300.6v-.9l1.300-1v-2l-4 1.100v-1.300l4-2.400V9.300c0-1 .4-1.800 1-1.800z" /></svg></button>
       <button type="button" id="btn-demo" class="verre bouton" aria-pressed="false">Démo</button>
       <button type="button" id="btn-dangers" class="verre bouton rond" aria-pressed="false" aria-label="Pluie et turbulences" title="Pluie et turbulences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a4.200 4.200 0 0 1 .4-8.400 5.500 5.500 0 0 1 10.500 1.600A3.500 3.500 0 0 1 17.500 15zM8.500 18l-1 2.500M12.500 18l-1 2.500M16.500 18l-1 2.500" /></svg></button>
       <button type="button" id="btn-nuit" class="verre bouton rond" aria-pressed="false" aria-label="Voir de jour ou de nuit" title="Voir de jour ou de nuit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" /></svg></button>
@@ -106,6 +108,8 @@
         <dd><a href="https://www.rainviewer.com/" target="_blank" rel="noopener">Weather data by RainViewer</a> : images des radars météo, toutes les 10 minutes.</dd>
         <dt>Journal de bugs</dt>
         <dd>Pour réparer les pannes, le site note les erreurs, la vitesse d’affichage, le temps d’ouverture et le modèle d’appareil. Aucune position, aucun nom, aucune recherche. Effacé après 14 jours. <label class="oui-non"><input type="checkbox" id="journal-actif"> Envoyer ces renseignements</label></dd>
+        <dt>Nuages et viseur</dt>
+        <dd>Les nuages en 3D suivent le bulletin de l’aéroport : hauteur de la base et part du ciel couverte. Leur forme et leur épaisseur sont inventées. L’image de la caméra du viseur n’est ni enregistrée ni envoyée.</dd>
         <dt>Carnet</dt>
         <dd>Il reste dans ton appareil. Si tu crées un compte, ton courriel et tes avions sont gardés dans la base Supabase du site, visibles par toi seulement.</dd>
         <dt>Positions des avions</dt>

@@ -29,7 +29,7 @@ export class Accueil {
 
   constructor(
     private el: HTMLElement,
-    private actions: { fermer: () => void; position: () => void; photo: () => void; choisir: (hex: string) => void; aeroport: () => void; carnet: () => void },
+    private actions: { fermer: () => void; position: () => void; photo: () => void; choisir: (hex: string) => void; aeroport: () => void; carnet: () => void; viser: () => void },
   ) {
     el.innerHTML = `
       <button type="button" class="fermer" aria-label="Fermer l’accueil"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
@@ -49,9 +49,11 @@ export class Accueil {
         <button type="button" data-t="rare"><b>★</b><span></span></button>
       </div>
       <section class="arrivees" hidden><header><h3></h3><button type="button" class="lien">Voir tout</button></header><ul></ul></section>
+      <button type="button" class="bouton viser">Viser le ciel avec la caméra</button>
       <button type="button" class="bouton carnet-ouvrir"></button>
       <button type="button" class="bouton explorer">Explorer la carte</button>`;
     this.q<HTMLButtonElement>('.carnet-ouvrir').onclick = actions.carnet;
+    this.q<HTMLButtonElement>('.viser').onclick = actions.viser;
     this.q<HTMLButtonElement>('.fermer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.explorer').onclick = actions.fermer;
     this.q<HTMLButtonElement>('.lien').onclick = actions.aeroport;

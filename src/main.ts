@@ -14,6 +14,7 @@ import { chargerGeoide } from './carte/geoide';
 import { Decor } from './carte/decor';
 import { Eclairage } from './carte/eclairage';
 import { Effets } from './carte/effets';
+import { Ciel } from './carte/ciel';
 import { Precipitations } from './carte/precipitations';
 import { PhotosDevant } from './carte/photos-devant';
 import { Reperes } from './carte/reperes';
@@ -38,11 +39,13 @@ import { COULEURS, SECOUE, SuiviDangers } from './donnees/dangers';
 import { distanceSphere } from './donnees/infos';
 import type { Endroit } from './donnees/lieux';
 import type { Rapport } from './donnees/dangers';
+import type { Releve } from './donnees/types';
 import { chargerAvions, sourceDisponible } from './donnees/source';
 import { Accueil } from './interface/accueil';
 import { PanneauAeroport } from './interface/aeroport';
 import type { PanneauCarnet } from './interface/carnet';
 import type { PanneauCompte } from './interface/compte';
+import type { Viseur } from './interface/viseur';
 import { Echelle } from './interface/echelle';
 import { PanneauEndroit } from './interface/endroit';
 import { Fiche } from './interface/fiche';
@@ -51,8 +54,10 @@ import { mesurer } from './interface/mesure';
 import { brancherRecherche } from './interface/recherche';
 import { prolongerChemin } from './mouvement/passages';
 import { Flotte } from './mouvement/flotte';
+import { ecart } from './mouvement/angles';
 import { Journal } from './mouvement/journal';
 import { type Approche, Pistes } from './mouvement/pistes';
+import { soleil } from './mouvement/soleil';
 import { metresVersPieds, msVersKmh } from './mouvement/unites';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -87,11 +92,19 @@ async function lancer(): Promise<void> {
   const poursuite = new Poursuite(scene);
   const gestes = new Gestes(carte, poursuite);
   const hublot = new Hublot(scene);
-  surveillerQualite(carte, () => poursuite.hex !== null, () => poursuite.hex !== null && !poursuite.pret);
+  /** Le viseur vient de rendre l'écran à la carte : cette pause n'est pas une lenteur. */
+  let repriseMs = -1e9;
+  surveillerQualite(carte, () => poursuite.hex !== null, () => (poursuite.hex !== null && !poursuite.pret) || performance.now() - repriseMs < 1500);
   const eclairage = new Eclairage(carte, couche);
   const effets = new Effets(scene, couche);
   const decor = new Decor(scene);
   const devant = new PhotosDevant();
+  const ciel = new Ciel(scene);
+  try {
+    ciel.actif = localStorage.getItem('plane3d.nuages') !== 'non';
+  } catch {
+    /* Navigation privée. */
+  }
   const precipitations = new Precipitations(scene);
   const batiments = new Batiments(scene);
   const balises = new Balises(scene, batiments, pistes);
@@ -223,7 +236,7 @@ async function lancer(): Promise<void> {
     panneauCarnet?.fermer();
     panneauCompte?.fermer();
   };
-  const ouvrirPersonnel = async (quoi: 'carnet' | 'compte') => {
+  const ouvrirPersonnel = async (quoi: 'carnet' | 'compte', erreur = '') => {
     const actions = {
       fermer: () => {
         fermerCarnet();
@@ -252,7 +265,8 @@ async function lancer(): Promise<void> {
     fermerEndroit();
     fermerCarnet();
     $('accueil').hidden = true;
-    (quoi === 'carnet' ? panneauCarnet : panneauCompte).ouvrir();
+    if (quoi === 'carnet') panneauCarnet.ouvrir();
+    else panneauCompte.ouvrir(erreur);
     panneaux();
   };
   const ouvrirCarnet = () => ouvrirPersonnel('carnet');
@@ -282,9 +296,8 @@ async function lancer(): Promise<void> {
   const fiche = new Fiche($('fiche'), { fermer: () => choisir(null), suivre, trajet: () => voirTrajet(), hublot: ouvrirHublot, revoir: () => void revoir(),
     carnet: (r, i) => {
       if (carnet.trouver(r.hex)) return void ouvrirCarnet();
-      const garde = carnet.ajouter({ hex: r.hex, immatriculation: r.immatriculation, type: r.type, modele: i?.modele ?? null, compagnie: i?.compagnie ?? null, indicatif: r.indicatif });
-      if (!garde) dire('Le carnet garde seulement de vrais avions, pas ceux de la démo.');
-      else if (carnet.courriel) dire('Ajouté à ton carnet.');
+      if (!ajouterVu(r, i ?? null)) return;
+      if (carnet.courriel) dire('Ajouté à ton carnet.');
       else dire('Ajouté au carnet de cet appareil.', 7000, { nom: 'Créer un compte', faire: () => void ouvrirPersonnel('compte') });
     },
   });
@@ -418,6 +431,7 @@ async function lancer(): Promise<void> {
     choisir: (hex) => void allerVers(hex),
     aeroport: () => montrerAeroport(voisin),
     carnet: () => void ouvrirCarnet(),
+    viser: () => void viser(),
   });
   /** Grand aéroport le plus proche de l'utilisateur, ou de l'endroit regardé. */
   let voisin: Endroit | null = null;
@@ -425,6 +439,7 @@ async function lancer(): Promise<void> {
   const photo = new PanneauPhoto($('photo'), flotte, (l) => reperes.altitude(l), {
     choisir: allerVers,
     voir: voirPassage,
+    viser: () => void viser(),
     fermer: () => montrerPhoto(false),
     placer: (actif) => (scene.canvas.style.cursor = actif ? 'crosshair' : ''),
     lieu: (l) => {
@@ -434,6 +449,56 @@ async function lancer(): Promise<void> {
       scene.camera.flyToBoundingSphere(new BoundingSphere(sol, 1), { duration: 1.6, offset: new HeadingPitchRange(0, DROIT, 26_000) });
     },
   });
+  // Viser le ciel : la carte 3D se repose pendant que la caméra travaille.
+  let viseur: Viseur | null = null;
+  const ajouterVu = (r: Releve, i: { modele: string | null; compagnie: string | null } | null) => {
+    const garde = carnet.ajouter({ hex: r.hex, immatriculation: r.immatriculation, type: r.type, modele: i?.modele ?? null, compagnie: i?.compagnie ?? null, indicatif: r.indicatif });
+    if (!garde) dire('Le carnet garde seulement de vrais avions, pas ceux de la démo.');
+    return garde;
+  };
+  const viser = async () => {
+    try {
+      const { Viseur } = await import('./interface/viseur');
+      viseur ??= new Viseur($('viseur'), {
+        flotte,
+        lieu: () => photo.lieu,
+        retenir: (l) => {
+          moi = l;
+          photo.retenir(l);
+        },
+        altitude: (l) => reperes.altitude(l),
+        // Sans avion pour la donner : le numéro d'une piste est son cap magnétique, arrondi à 10 degrés.
+        declinaison: () => {
+          const { lieu } = photo;
+          const vue = photo.declinaison();
+          if (vue !== null || !lieu) return vue ?? 0;
+          const l = pistes.autour(lieu.lat, lieu.lon, 80_000).map((a) => ecart(Number.parseInt(a.nom, 10) * 10, a.cap)).filter((x) => Math.abs(x) < 60).sort((a, b) => a - b);
+          return l.length ? l[l.length >> 1] : 0;
+        },
+        bulletin: (l) => meteo.pres(l.lat, l.lon),
+        auCarnet: (hex) => carnet.trouver(hex) !== null,
+        ajouter: (r) => void ajouterVu(r, null),
+        voir: (hex) => {
+          fermerViseur();
+          void allerVers(hex);
+        },
+        fermer: () => fermerViseur(),
+      });
+    } catch (e) {
+      console.warn('Viseur illisible', e);
+      return dire('Cette page ne s’ouvre pas. Recharge le site.');
+    }
+    quitterHublot();
+    quitterRelecture();
+    carte.useDefaultRenderLoop = false;
+    viseur.ouvrir(couche.choisi);
+  };
+  const fermerViseur = () => {
+    viseur?.fermer();
+    repriseMs = performance.now();
+    carte.useDefaultRenderLoop = true;
+  };
+  $('btn-viser').onclick = () => void viser();
   $('btn-photo').onclick = () => montrerPhoto(Boolean($('photo').hidden));
   $('btn-plus').onclick = () => gestes.zoomer(0.5);
   $('btn-moins').onclick = () => gestes.zoomer(2);
@@ -525,6 +590,7 @@ async function lancer(): Promise<void> {
       $('legende').querySelector(`[data-c=${c}]`)!.setAttribute('aria-pressed', String(couches[c]));
       $('legende').querySelector<HTMLElement>(`[data-l=${c}]`)!.hidden = !couches[c];
     }
+    $('legende').querySelector('[data-c=nuages]')!.setAttribute('aria-pressed', String(ciel.actif));
     ecrireLegende();
   };
   for (const c of ['pluie', 'turb'] as const) {
@@ -533,6 +599,16 @@ async function lancer(): Promise<void> {
       choisirCouches();
     };
   }
+  $('legende').querySelector<HTMLButtonElement>('[data-c=nuages]')!.onclick = () => {
+    ciel.actif = !ciel.actif;
+    try {
+      localStorage.setItem('plane3d.nuages', ciel.actif ? 'oui' : 'non');
+    } catch {
+      /* Navigation privée : le choix vaut pour cette visite. */
+    }
+    dire(ciel.actif ? 'Nuages en 3D affichés quand tu suis un avion.' : 'Nuages en 3D cachés.');
+    choisirCouches();
+  };
   // Ce que les couleurs veulent dire, et combien de signalements sont affichés.
   const ecrireLegende = () => {
     const el = $('legende');
@@ -593,6 +669,11 @@ async function lancer(): Promise<void> {
   // Les avions chargés sont ceux autour de l'endroit regardé, ou de l'avion choisi.
   let zone = centreZone(ZONE.lat, ZONE.lon);
   const zoneActuelle = () => {
+    if (viseur?.actif && photo.lieu) {
+      zone = centreZone(photo.lieu.lat, photo.lieu.lon);
+      meteo.aller(zone);
+      return zone;
+    }
     const hex = poursuite.hex ?? (couche.choisi && couche.aLEcran(couche.choisi) ? couche.choisi : null);
     const e = couche.trouver(hex)?.avion.etat;
     const ici = e ?? regarde(carte);
@@ -603,7 +684,7 @@ async function lancer(): Promise<void> {
   };
   // Un avion qui tourne, monte ou se pose demande des positions rapprochées. En ligne droite, la moitié suffit.
   const intervalle = () => {
-    if (demo) return INTERVALLE_MS;
+    if (demo || viseur?.actif) return INTERVALLE_MS;
     const bouge = [...couche.visuels.values()].some((v) => {
       const e = v.avion.etat;
       const pres = v.avion.hex === couche.choisi || v.distance < 40_000;
@@ -729,6 +810,9 @@ async function lancer(): Promise<void> {
   const pretMs = performance.now();
   let avant = performance.now();
   let prochaineUi = 0;
+  /** Altitude de l'aéroport du bulletin : les nuages sont mesurés à partir de là. */
+  let posteSol = '';
+  let solPoste = 0;
   scene.preUpdate.addEventListener(() => {
     const t = performance.now();
     const dt = Math.min(0.25, (t - avant) / 1000);
@@ -739,7 +823,7 @@ async function lancer(): Promise<void> {
     couche.approche = poursuite.hex !== null && !poursuite.pret && !hublot.actif;
     couche.avancer(dt, t);
 
-    vitesse.image(t, () => ({ nettete: Math.round(carte.resolutionScale * 100) / 100, hauteurKm: Math.round(scene.camera.positionCartographic.height / 1000), avions: flotte.avions.size, suivi: poursuite.hex !== null, hublot: hublot.actif, relecture: relecture !== null, radar: radar.actif }));
+    vitesse.image(t, () => ({ nettete: Math.round(carte.resolutionScale * 100) / 100, hauteurKm: Math.round(scene.camera.positionCartographic.height / 1000), avions: flotte.avions.size, suivi: poursuite.hex !== null, hublot: hublot.actif, relecture: relecture !== null, radar: radar.actif, nuages: ciel.visible }));
     radar.avancer(t);
     if (relecture) {
       relecture.avancer(dt);
@@ -778,8 +862,17 @@ async function lancer(): Promise<void> {
     const bulletin = relecture ? null : meteo.pres(lieu?.lat ?? CMath.toDegrees(cam.latitude), lieu?.lon ?? CMath.toDegrees(cam.longitude));
     effets.pluie = bulletin?.pluie ?? 0;
     eclairage.couvert = bulletin?.couvert ?? 0;
+    const instant = relecture?.quandMs ?? flotte.horloge.reel();
+    if (bulletin && bulletin.aeroport !== posteSol) {
+      posteSol = bulletin.aeroport;
+      solPoste = pistes.autour(bulletin.lat, bulletin.lon, 8_000)[0]?.alt ?? Math.max(0, scene.globe.getHeight(Cartographic.fromDegrees(bulletin.lon, bulletin.lat)) ?? 0);
+    }
+    const astre = soleil(instant, CMath.toDegrees(cam.latitude), CMath.toDegrees(cam.longitude));
+    // Jour ou nuit choisis au bouton : le Soleil suit ce choix.
+    if (eclairage.choix !== null) astre.hauteur = eclairage.choix ? Math.min(-20, astre.hauteur) : Math.max(25, astre.hauteur);
+    ciel.avancer(dt, bulletin, solPoste, astre, eclairage.ambiance, hublot.actif || relecture !== null || (poursuite.hex !== null && cam.height < 20_000));
     precipitations.avancer(dt, bulletin, cam.height, eclairage.nuit);
-    eclairage.avancer(dt, relecture?.quandMs ?? flotte.horloge.reel(), relecture?.visuel ?? (poursuite.hex ? v : null));
+    eclairage.avancer(dt, instant, relecture?.visuel ?? (poursuite.hex ? v : null));
     batiments.nuit = eclairage.ambiance;
     batiments.avancer(scene.camera, lieu ?? regarde(carte), t);
     // Les vrais aéroports allument aussi leurs feux par mauvaise visibilité.
@@ -874,12 +967,15 @@ async function lancer(): Promise<void> {
   demarrer(options.has('demo'));
   montrerAccueil(true);
   void photo.actualiser();
+  // Retour du courriel « mot de passe oublié ».
+  const lienPerime = carnet.revenir();
+  if (carnet.retour || lienPerime) void ouvrirPersonnel('compte', lienPerime ?? '');
   void carnet.synchroniser();
   // Garde les modèles et le moteur 3D dans le navigateur pour les prochaines visites.
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?v=${__VERSION_FICHIERS__}`).catch(() => {});
   }
-  if (import.meta.env.DEV) Object.assign(window, { plane: { fiche, dangers, coucheDangers, montrerEndroit, route, pistes, aeroports, aeroport, gestes, hublot, echelle, batiments, balises, ombres, meteo, precipitations, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, OEIL, choisir, suivre, radar, chemin, revoir, carnet, relecture: () => relecture } });
+  if (import.meta.env.DEV) Object.assign(window, { plane: { fiche, dangers, coucheDangers, montrerEndroit, route, pistes, aeroports, aeroport, gestes, hublot, echelle, batiments, balises, ombres, meteo, precipitations, ciel, viseur: () => viseur, eclairage, effets, decor, carte, flotte, couche, poursuite, photo, scene, OEIL, choisir, suivre, radar, chemin, revoir, carnet, relecture: () => relecture } });
 }
 
 lancer().catch((e) => {
